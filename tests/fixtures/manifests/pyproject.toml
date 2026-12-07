@@ -1,0 +1,10 @@
+[project]
+name = "ecdat-python-fixture"
+version = "1.0.0"
+dependencies = [
+  "cryptography>=44",
+  "fastapi>=0.115",
+]
+
+[project.optional-dependencies]
+passwords = ["argon2-cffi>=23"]

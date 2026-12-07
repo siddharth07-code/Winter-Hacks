@@ -1,0 +1,11 @@
+{
+  "name": "ecdat-node-fixture",
+  "version": "1.0.0",
+  "dependencies": {
+    "jose": "^6.0.0",
+    "next": "16.0.0"
+  },
+  "devDependencies": {
+    "crypto-js": "4.2.0"
+  }
+}

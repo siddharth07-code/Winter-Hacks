@@ -12,6 +12,8 @@ dependency graph, quantum-risk engine, migration planner, and sandbox verifier.
 - JavaScript and TypeScript scanning through Tree-sitter ASTs
 - Shared, versioned finding schema
 - Initial rules for hashes, symmetric cryptography, RSA, and elliptic curves
+- Python and Node manifest discovery for crypto-relevant dependencies
+- CycloneDX 1.6 CBOM generation with native cryptographic assets and evidence
 - JSON CLI output and reproducible fixtures/tests
 
 ## Run locally
@@ -19,6 +21,7 @@ dependency graph, quantum-risk engine, migration planner, and sandbox verifier.
 ```bash
 uv sync --extra dev
 uv run ecdat scan tests/fixtures --pretty
+uv run ecdat cbom tests/fixtures --name demo-application --output cbom.json --pretty
 uv run pytest
 ```
 
