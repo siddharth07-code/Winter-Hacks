@@ -1,0 +1,34 @@
+# ECDAT
+
+Enterprise Cryptographic Discovery & Analysis Tool (SIH26164).
+
+ECDAT scans source repositories, records cryptographic usage with file-and-line
+provenance, and produces machine-readable findings that will feed the CBOM,
+dependency graph, quantum-risk engine, migration planner, and sandbox verifier.
+
+## Current milestone
+
+- Python scanning through the standard-library AST
+- JavaScript and TypeScript scanning through Tree-sitter ASTs
+- Shared, versioned finding schema
+- Initial rules for hashes, symmetric cryptography, RSA, and elliptic curves
+- JSON CLI output and reproducible fixtures/tests
+
+## Run locally
+
+```bash
+uv sync --extra dev
+uv run ecdat scan tests/fixtures --pretty
+uv run pytest
+```
+
+## Repository layout
+
+```text
+src/ecdat/             scanner package and CLI
+tests/fixtures/        reproducible vulnerable/safe crypto examples
+tests/                 unit and integration tests
+```
+
+This first slice deliberately performs discovery only. It never executes the
+repository being scanned.
