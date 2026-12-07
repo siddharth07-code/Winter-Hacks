@@ -10,19 +10,11 @@ import tree_sitter_javascript
 import tree_sitter_typescript
 from tree_sitter import Language, Node, Parser
 
+from .ingestion import IGNORED_DIRECTORIES, prepare_repository
 from .models import CryptoFinding, ScanReport
 from .rules import AlgorithmProfile, profile_for
 
 SUPPORTED_SUFFIXES = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
-IGNORED_DIRECTORIES = {
-    ".git",
-    ".venv",
-    "node_modules",
-    "dist",
-    "build",
-    "coverage",
-    "vendor",
-}
 
 
 def _finding_id(file: str, line: int, column: int, rule_id: str, evidence: str) -> str:
@@ -227,10 +219,7 @@ def _iter_source_files(root: Path) -> Iterator[Path]:
         yield path
 
 
-def scan_path(target: str | Path) -> ScanReport:
-    root = Path(target).resolve()
-    if not root.exists():
-        raise FileNotFoundError(f"Scan target does not exist: {root}")
+def _scan_prepared_path(root: Path) -> ScanReport:
     report = ScanReport.empty(root)
     base = root.parent if root.is_file() else root
     for path in _iter_source_files(root):
@@ -247,4 +236,12 @@ def scan_path(target: str | Path) -> ScanReport:
             report.errors.append(f"{relative_file}: {exc}")
             report.skipped_files += 1
     report.findings.sort(key=lambda item: (item.file, item.line, item.column, item.rule_id))
+    return report
+
+
+def scan_path(target: str | Path) -> ScanReport:
+    source = Path(target).expanduser().resolve()
+    with prepare_repository(source) as repository:
+        report = _scan_prepared_path(repository.root)
+    report.root = str(source)
     return report

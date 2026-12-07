@@ -14,6 +14,7 @@ dependency graph, quantum-risk engine, migration planner, and sandbox verifier.
 - Initial rules for hashes, symmetric cryptography, RSA, and elliptic curves
 - Python and Node manifest discovery for crypto-relevant dependencies
 - CycloneDX 1.6 CBOM generation with native cryptographic assets and evidence
+- Secure folder and ZIP repository ingestion with extraction limits and traversal protection
 - JSON CLI output and reproducible fixtures/tests
 
 ## Run locally
@@ -21,6 +22,7 @@ dependency graph, quantum-risk engine, migration planner, and sandbox verifier.
 ```bash
 uv sync --extra dev
 uv run ecdat scan tests/fixtures --pretty
+uv run ecdat scan path/to/repository.zip --pretty
 uv run ecdat cbom tests/fixtures --name demo-application --output cbom.json --pretty
 uv run pytest
 ```
@@ -34,4 +36,6 @@ tests/                 unit and integration tests
 ```
 
 This first slice deliberately performs discovery only. It never executes the
-repository being scanned.
+repository being scanned. ZIP archives are extracted into an automatically
+cleaned temporary directory; traversal paths, symlinks, encrypted members,
+oversized members, excessive file counts, and excessive expanded sizes are rejected.

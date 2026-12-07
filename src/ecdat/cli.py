@@ -13,11 +13,13 @@ def build_parser() -> argparse.ArgumentParser:
         prog="ecdat", description="Discover cryptography in source code"
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
-    scan = subparsers.add_parser("scan", help="scan a file or directory")
+    scan = subparsers.add_parser("scan", help="scan a file, directory, or ZIP repository")
     scan.add_argument("target", type=Path)
     scan.add_argument("--output", "-o", type=Path)
     scan.add_argument("--pretty", action="store_true")
-    cbom = subparsers.add_parser("cbom", help="generate a CycloneDX 1.6 CBOM")
+    cbom = subparsers.add_parser(
+        "cbom", help="generate a CycloneDX 1.6 CBOM from a path or ZIP repository"
+    )
     cbom.add_argument("target", type=Path)
     cbom.add_argument("--name", help="application name used in CBOM metadata")
     cbom.add_argument("--output", "-o", type=Path)

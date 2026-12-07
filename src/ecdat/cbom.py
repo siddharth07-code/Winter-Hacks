@@ -8,6 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from .dependencies import DeclaredDependency, discover_dependencies
+from .ingestion import prepare_repository
 from .models import CryptoFinding, Primitive, ScanReport
 from .scanner import scan_path
 
@@ -149,11 +150,14 @@ def build_cbom(
 
 
 def generate_cbom(target: str | Path, *, application_name: str | None = None) -> dict[str, Any]:
-    root = Path(target).resolve()
-    report = scan_path(root)
-    dependencies = discover_dependencies(root)
-    return build_cbom(
-        report,
-        dependencies,
-        application_name=application_name or root.name,
-    )
+    source = Path(target).expanduser().resolve()
+    with prepare_repository(source) as repository:
+        report = scan_path(repository.root)
+        report.root = str(source)
+        dependencies = discover_dependencies(repository.root)
+        return build_cbom(
+            report,
+            dependencies,
+            application_name=application_name
+            or (source.stem if repository.from_archive else source.name),
+        )

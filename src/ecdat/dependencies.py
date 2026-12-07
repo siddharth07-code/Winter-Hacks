@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .scanner import IGNORED_DIRECTORIES
+from .ingestion import is_ignored_path
 
 PYTHON_CRYPTO_PACKAGES = {
     "argon2-cffi",
@@ -51,7 +51,7 @@ class DeclaredDependency:
 
 
 def _is_ignored(path: Path) -> bool:
-    return any(part in IGNORED_DIRECTORIES for part in path.parts)
+    return is_ignored_path(path)
 
 
 def _python_requirement(value: str) -> tuple[str, str | None]:
