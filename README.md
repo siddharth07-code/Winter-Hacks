@@ -13,7 +13,9 @@ dependency graph, quantum-risk engine, migration planner, and sandbox verifier.
 - Java discovery for literal algorithms in standard cryptography factories
 - Go discovery for direct calls to standard crypto packages, including aliased imports
 - Shared, versioned finding schema
-- Initial rules for hashes, symmetric cryptography, RSA, and elliptic curves
+- Rules for hashes, symmetric cryptography, RSA, ECDSA, ECDH, and generic EC key generation
+- Explicit TLS version settings in source, including minimum and maximum versions
+- Offline X.509 discovery for PEM and DER files, with separate subject key and signature algorithms
 - Python and Node manifest discovery for crypto-relevant dependencies
 - CycloneDX 1.6 CBOM generation with native cryptographic assets and evidence
 - Secure folder and ZIP repository ingestion with extraction limits and traversal protection

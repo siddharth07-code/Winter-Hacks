@@ -29,6 +29,12 @@ _PROFILES: dict[str, AlgorithmProfile] = {
     ),
     "RSA": AlgorithmProfile("RSA", Primitive.ASYMMETRIC, RiskLevel.HIGH, True, "ASYM-RSA"),
     "EC": AlgorithmProfile("Elliptic Curve", Primitive.ASYMMETRIC, RiskLevel.HIGH, True, "ASYM-EC"),
+    "ECDSA": AlgorithmProfile("ECDSA", Primitive.SIGNATURE, RiskLevel.HIGH, True, "SIG-ECDSA"),
+    "ECDH": AlgorithmProfile("ECDH", Primitive.KEY_AGREEMENT, RiskLevel.HIGH, True, "KA-ECDH"),
+    "TLS": AlgorithmProfile("TLS", Primitive.PROTOCOL, RiskLevel.INFORMATIONAL, False, "PROTO-TLS"),
+    "X509": AlgorithmProfile(
+        "X.509", Primitive.CERTIFICATE, RiskLevel.INFORMATIONAL, False, "CERT-X509"
+    ),
     "DSA": AlgorithmProfile("DSA", Primitive.SIGNATURE, RiskLevel.HIGH, True, "SIG-DSA"),
     "PBKDF2": AlgorithmProfile(
         "PBKDF2", Primitive.KEY_DERIVATION, RiskLevel.MEDIUM, False, "KDF-PBKDF2"
@@ -63,9 +69,11 @@ def normalize_algorithm(value: str) -> str | None:
         "CHACHA20": "CHACHA20",
         "CHACHA20POLY1305": "CHACHA20",
         "RSA": "RSA",
-        "ECDSA": "EC",
-        "ECDH": "EC",
+        "ECDSA": "ECDSA",
+        "ECDH": "ECDH",
         "EC": "EC",
+        "TLS": "TLS",
+        "X509": "X509",
         "DSA": "DSA",
         "PBKDF2": "PBKDF2",
         "PBKDF2HMAC": "PBKDF2",

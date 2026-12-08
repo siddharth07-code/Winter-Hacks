@@ -12,11 +12,21 @@ import tree_sitter_javascript
 import tree_sitter_typescript
 from tree_sitter import Language, Node, Parser
 
-from .ingestion import IGNORED_DIRECTORIES, prepare_repository
+from .certificates import CERTIFICATE_SUFFIXES, certificate_detections
+from .discovery import Detection
+from .go_discovery import go_detections
+from .ingestion import IGNORED_DIRECTORIES, IngestionLimits, prepare_repository
+from .java_discovery import java_detections
+from .javascript_discovery import javascript_detections, javascript_imports
 from .models import CryptoFinding, ScanReport
+from .python_discovery import PythonDiscovery, dotted_name
 from .rules import AlgorithmProfile, normalize_algorithm, profile_for
+from .syntax import named_children, node_text, string_literal, walk_tree
 
 SUPPORTED_SUFFIXES = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".go"}
+_NEW_ASSETS = {"EC", "ECDH", "ECDSA", "TLS", "X509"}
+_PRIVATE_PEM = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*")
+_CERTIFICATE_LIMITS = IngestionLimits()
 
 
 def _finding_id(file: str, line: int, column: int, rule_id: str, evidence: str) -> str:
@@ -39,7 +49,7 @@ def _make_finding(
     profile: AlgorithmProfile | None = profile_for(algorithm)
     if profile is None:
         return None
-    clean_evidence = " ".join(evidence.strip().split())[:300]
+    clean_evidence = " ".join(_PRIVATE_PEM.sub("[private key omitted]", evidence).split())[:300]
     return CryptoFinding(
         schema_version="1.0",
         finding_id=_finding_id(relative_file, line, column, profile.rule_id, clean_evidence),
@@ -60,13 +70,20 @@ def _make_finding(
     )
 
 
-def _dotted_name(node: ast.AST) -> str | None:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        parent = _dotted_name(node.value)
-        return f"{parent}.{node.attr}" if parent else node.attr
-    return None
+def _syntax_finding(
+    node: Node, relative_file: str, language: str, detection: Detection
+) -> CryptoFinding | None:
+    return _make_finding(
+        relative_file=relative_file,
+        line=node.start_point.row + 1,
+        column=node.start_point.column + 1,
+        language=language,
+        library=detection.library,
+        operation=detection.operation,
+        algorithm=detection.algorithm,
+        evidence=detection.evidence if detection.evidence is not None else node_text(node),
+        metadata=detection.metadata,
+    )
 
 
 def _literal_string(node: ast.AST) -> str | None:
@@ -109,8 +126,6 @@ def _python_algorithm(call: ast.Call, dotted: str) -> tuple[str, str] | None:
         dotted_parts = dotted.lower().split(".")
         if "rsa" in dotted_parts:
             return "RSA", "key_generation"
-        if "ec" in dotted_parts:
-            return "EC", "key_generation"
         if "dsa" in dotted_parts:
             return "DSA", "key_generation"
     return None
@@ -119,16 +134,36 @@ def _python_algorithm(call: ast.Call, dotted: str) -> tuple[str, str] | None:
 def scan_python(source: str, relative_file: str) -> list[CryptoFinding]:
     tree = ast.parse(source, filename=relative_file)
     findings: list[CryptoFinding] = []
+    discovery = PythonDiscovery()
+    discovery.visit(tree)
+    for node, detection in discovery.detections:
+        finding = _make_finding(
+            relative_file=relative_file,
+            line=node.lineno,
+            column=node.col_offset + 1,
+            language="python",
+            library=detection.library,
+            operation=detection.operation,
+            algorithm=detection.algorithm,
+            evidence=detection.evidence
+            or ast.get_source_segment(source, node)
+            or detection.algorithm,
+            metadata=detection.metadata,
+        )
+        if finding:
+            findings.append(finding)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        dotted = _dotted_name(node.func)
+        dotted = dotted_name(node.func)
         if not dotted:
             continue
         detected = _python_algorithm(node, dotted)
         if not detected:
             continue
         algorithm, operation = detected
+        if normalize_algorithm(algorithm) in _NEW_ASSETS:
+            continue
         evidence = ast.get_source_segment(source, node) or dotted
         finding = _make_finding(
             relative_file=relative_file,
@@ -145,20 +180,13 @@ def scan_python(source: str, relative_file: str) -> list[CryptoFinding]:
     return findings
 
 
-_JS_CALL_PATTERNS = (
-    (re.compile(r"(?:createHash|createHmac)\s*\(\s*['\"]([^'\"]+)"), "hash"),
-    (re.compile(r"createCipheriv\s*\(\s*['\"]([^'\"]+)"), "encrypt"),
-    (re.compile(r"(?:subtle\.)?digest\s*\(\s*['\"]([^'\"]+)"), "digest"),
-    (re.compile(r"generateKeyPairSync\s*\(\s*['\"]([^'\"]+)"), "key_generation"),
-)
-
-
-def _walk_tree(node: Node) -> Iterator[Node]:
-    pending = [node]
-    while pending:
-        current = pending.pop()
-        yield current
-        pending.extend(reversed(current.children))
+_JS_CALL_OPERATIONS = {
+    "createHash": "hash",
+    "createHmac": "hash",
+    "createCipheriv": "encrypt",
+    "digest": "digest",
+    "generateKeyPairSync": "key_generation",
+}
 
 
 def _parser_for(suffix: str) -> Parser:
@@ -178,240 +206,66 @@ def _parser_for(suffix: str) -> Parser:
 
 
 def scan_javascript(source: str, relative_file: str, suffix: str) -> list[CryptoFinding]:
-    encoded = source.encode()
-    tree = _parser_for(suffix).parse(encoded)
+    root = _parser_for(suffix).parse(source.encode()).root_node
+    imports = javascript_imports(root)
     findings: list[CryptoFinding] = []
     language = "typescript" if suffix in {".ts", ".tsx"} else "javascript"
-    for node in _walk_tree(tree.root_node):
-        if node.type not in {"call_expression", "new_expression"}:
+    for node in walk_tree(root):
+        if node.type not in {"call_expression", "new_expression"} or node.has_error:
             continue
-        function_node = node.child_by_field_name("function")
-        if function_node is not None:
-            function_text = encoded[function_node.start_byte : function_node.end_byte].decode(
-                errors="replace"
-            )
-            # Only inspect the call that directly invokes the crypto API. Parent
-            # calls in fluent chains (createHash(...).update(...).digest(...))
-            # contain an earlier call in their callee and would duplicate it.
-            if "(" in function_text:
-                continue
-        expression = encoded[node.start_byte : node.end_byte].decode(errors="replace")
-        for pattern, operation in _JS_CALL_PATTERNS:
-            match = pattern.search(expression)
-            if not match:
-                continue
-            algorithm = match.group(1)
-            finding = _make_finding(
-                relative_file=relative_file,
-                line=node.start_point.row + 1,
-                column=node.start_point.column + 1,
-                language=language,
-                library="node:crypto" if "crypto" in source else "webcrypto",
-                operation=operation,
-                algorithm=algorithm,
-                evidence=expression,
-            )
-            if finding:
+        for detected in javascript_detections(node, imports):
+            if finding := _syntax_finding(node, relative_file, language, detected):
                 findings.append(finding)
-            break
+        callee = node.child_by_field_name(
+            "function" if node.type == "call_expression" else "constructor"
+        )
+        if callee is None:
+            continue
+        function = node_text(callee)
+        if callee.type == "member_expression":
+            if "(" in node_text(callee.child_by_field_name("object")):
+                continue
+            function = node_text(callee.child_by_field_name("property"))
+        operation = _JS_CALL_OPERATIONS.get(function)
+        if operation is None:
+            continue
+        args = named_children(node.child_by_field_name("arguments"))
+        algorithm = string_literal(args[0]) if args else None
+        if algorithm and normalize_algorithm(algorithm) not in _NEW_ASSETS:
+            library = "node:crypto" if "crypto" in source else "webcrypto"
+            detected = Detection(library, algorithm, operation)
+            if finding := _syntax_finding(node, relative_file, language, detected):
+                findings.append(finding)
     return findings
 
 
-_JAVA_APIS = {
-    "MessageDigest": ("java.security", "digest"),
-    "Cipher": ("javax.crypto", "construct"),
-    "Signature": ("java.security", "construct"),
-    "KeyPairGenerator": ("java.security", "key_generation"),
-}
-_JAVA_HASHES = {"MD5", "SHA1", "SHA224", "SHA256", "SHA384", "SHA512"}
-_JAVA_CIPHERS = {"AES", "DES", "3DES", "RSA", "CHACHA20"}
-
-
-def _node_text(node: Node | None) -> str:
-    return (node.text or b"").decode() if node is not None else ""
-
-
-def _java_name(node: Node | None) -> str:
-    if node is None:
-        return ""
-    if node.type == "identifier":
-        return _node_text(node)
-    if node.type == "scoped_identifier":
-        parent, member = "scope", "name"
-    elif node.type == "field_access":
-        parent, member = "object", "field"
-    else:
-        return ""
-    qualifier = _java_name(node.child_by_field_name(parent))
-    return f"{qualifier}.{_node_text(node.child_by_field_name(member))}" if qualifier else ""
-
-
-def _java_algorithm(api: str, value: str) -> str | None:
-    if api == "Cipher":
-        parts = value.split("/")
-        if len(parts) not in {1, 3} or not all(parts):
-            return None
-        base = parts[0]
-        if base.upper() in {"AES_128", "AES_192", "AES_256"}:
-            base = "AES"
-        algorithm = normalize_algorithm(base)
-        return algorithm if algorithm in _JAVA_CIPHERS else None
-    if api == "MessageDigest":
-        algorithm = normalize_algorithm(value)
-        return algorithm if algorithm in _JAVA_HASHES else None
-    if api == "Signature":
-        direct = {"RSA": "RSA", "RSASSA-PSS": "RSA", "DSA": "DSA"}
-        if value.upper() in direct:
-            return direct[value.upper()]
-        match = re.fullmatch(
-            r"(?:NONE|MD[25]|SHA-?(?:1|224|256|384|512))WITH(RSA|DSA)", value.upper()
-        )
-        return match.group(1) if match else None
-    if value.upper() == "RSASSA-PSS":
-        return "RSA"
-    algorithm = normalize_algorithm(value)
-    return algorithm if algorithm in {"RSA", "DSA"} else None
+def _scan_tree_language(source: str, relative_file: str, suffix: str) -> list[CryptoFinding]:
+    root = _parser_for(suffix).parse(source.encode()).root_node
+    detections, language = (java_detections, "java") if suffix == ".java" else (go_detections, "go")
+    findings: list[CryptoFinding] = []
+    for node, detection in detections(root):
+        if finding := _syntax_finding(node, relative_file, language, detection):
+            findings.append(finding)
+    return findings
 
 
 def scan_java(source: str, relative_file: str) -> list[CryptoFinding]:
-    root = _parser_for(".java").parse(source.encode()).root_node
-    imports: dict[str, str] = {}
-    wildcard_packages: set[str] = set()
-    for declaration in root.named_children:
-        if declaration.type != "import_declaration" or declaration.has_error:
-            continue
-        if any(child.type == "static" for child in declaration.children):
-            continue
-        parts = [child for child in declaration.named_children if not child.is_extra]
-        if not parts:
-            continue
-        name = _java_name(parts[0])
-        if parts[-1].type == "asterisk":
-            wildcard_packages.add(name)
-        else:
-            package, _, api = name.rpartition(".")
-            imports[api] = package
-
-    findings: list[CryptoFinding] = []
-    for node in _walk_tree(root):
-        if node.type != "method_invocation" or node.has_error:
-            continue
-        if _node_text(node.child_by_field_name("name")) != "getInstance":
-            continue
-        receiver = _java_name(node.child_by_field_name("object"))
-        qualifier, _, api = receiver.rpartition(".")
-        if api not in _JAVA_APIS:
-            continue
-        package, operation = _JAVA_APIS[api]
-        if not qualifier:
-            qualifier = imports.get(api, package if package in wildcard_packages else "")
-        if qualifier != package:
-            continue
-        arguments = node.child_by_field_name("arguments")
-        if arguments is None:
-            continue
-        literal = next((child for child in arguments.named_children if not child.is_extra), None)
-        if literal is None or literal.type != "string_literal":
-            continue
-        value = re.fullmatch(r'"([A-Za-z0-9_/-]+)"', _node_text(literal))
-        algorithm = _java_algorithm(api, value.group(1)) if value else None
-        if algorithm is None:
-            continue
-        finding = _make_finding(
-            relative_file=relative_file,
-            line=node.start_point.row + 1,
-            column=node.start_point.column + 1,
-            language="java",
-            library=f"{package}.{api}",
-            operation=operation,
-            algorithm=algorithm,
-            evidence=_node_text(node),
-        )
-        if finding:
-            findings.append(finding)
-    return findings
-
-
-_GO_APIS = {
-    "crypto/md5": {"New": ("MD5", "construct"), "Sum": ("MD5", "digest")},
-    "crypto/sha1": {"New": ("SHA-1", "construct"), "Sum": ("SHA-1", "digest")},
-    "crypto/sha256": {
-        "New": ("SHA-256", "construct"),
-        "Sum256": ("SHA-256", "digest"),
-        "New224": ("SHA-224", "construct"),
-        "Sum224": ("SHA-224", "digest"),
-    },
-    "crypto/aes": {"NewCipher": ("AES", "construct")},
-    "crypto/des": {
-        "NewCipher": ("DES", "construct"),
-        "NewTripleDESCipher": ("3DES", "construct"),
-    },
-    "crypto/rsa": {
-        "GenerateKey": ("RSA", "key_generation"),
-        "GenerateMultiPrimeKey": ("RSA", "key_generation"),
-        "EncryptOAEP": ("RSA", "encrypt"),
-        "EncryptPKCS1v15": ("RSA", "encrypt"),
-        "DecryptOAEP": ("RSA", "decrypt"),
-        "DecryptPKCS1v15": ("RSA", "decrypt"),
-        "DecryptPKCS1v15SessionKey": ("RSA", "decrypt"),
-        "SignPKCS1v15": ("RSA", "sign"),
-        "SignPSS": ("RSA", "sign"),
-        "VerifyPKCS1v15": ("RSA", "verify"),
-        "VerifyPSS": ("RSA", "verify"),
-    },
-}
+    return _scan_tree_language(source, relative_file, ".java")
 
 
 def scan_go(source: str, relative_file: str) -> list[CryptoFinding]:
-    root = _parser_for(".go").parse(source.encode()).root_node
-    imports: dict[str, str] = {}
-    for declaration in root.named_children:
-        if declaration.type != "import_declaration":
-            continue
-        for spec in _walk_tree(declaration):
-            if spec.type != "import_spec" or spec.has_error:
-                continue
-            package = _node_text(spec.child_by_field_name("path"))[1:-1]
-            alias = _node_text(spec.child_by_field_name("name")) or package.rsplit("/", 1)[-1]
-            if package in _GO_APIS and alias not in {".", "_"}:
-                imports[alias] = package
-
-    findings: list[CryptoFinding] = []
-    for node in _walk_tree(root):
-        if node.type != "call_expression" or node.has_error:
-            continue
-        function = node.child_by_field_name("function")
-        if function is None or function.type != "selector_expression":
-            continue
-        receiver = function.child_by_field_name("operand")
-        if receiver is None or receiver.type != "identifier":
-            continue
-        package = imports.get(_node_text(receiver))
-        if package is None:
-            continue
-        detected = _GO_APIS[package].get(_node_text(function.child_by_field_name("field")))
-        if detected is None:
-            continue
-        algorithm, operation = detected
-        finding = _make_finding(
-            relative_file=relative_file,
-            line=node.start_point.row + 1,
-            column=node.start_point.column + 1,
-            language="go",
-            library=package,
-            operation=operation,
-            algorithm=algorithm,
-            evidence=_node_text(node),
-        )
-        if finding:
-            findings.append(finding)
-    return findings
+    return _scan_tree_language(source, relative_file, ".go")
 
 
-def _iter_source_files(root: Path) -> Iterator[Path]:
+def _iter_scan_files(root: Path) -> Iterator[Path]:
     candidates = [root] if root.is_file() else root.rglob("*")
     for path in candidates:
-        if not path.is_file() or path.suffix.lower() not in SUPPORTED_SUFFIXES:
+        suffix = path.suffix.lower()
+        if suffix not in SUPPORTED_SUFFIXES and suffix not in CERTIFICATE_SUFFIXES:
+            continue
+        if suffix in CERTIFICATE_SUFFIXES and path.is_symlink():
+            continue
+        if not path.is_file():
             continue
         if any(part in IGNORED_DIRECTORIES for part in path.parts):
             continue
@@ -421,11 +275,49 @@ def _iter_source_files(root: Path) -> Iterator[Path]:
 def _scan_prepared_path(root: Path) -> ScanReport:
     report = ScanReport.empty(root)
     base = root.parent if root.is_file() else root
-    for path in _iter_source_files(root):
+    certificate_bytes_left = _CERTIFICATE_LIMITS.max_total_size
+    certificate_files_left = _CERTIFICATE_LIMITS.max_files
+    certificate_limit_reported = False
+    for path in _iter_scan_files(root):
         relative_file = path.relative_to(base).as_posix()
         try:
-            source = path.read_text(encoding="utf-8")
             suffix = path.suffix.lower()
+            if suffix in CERTIFICATE_SUFFIXES:
+                if certificate_files_left <= 0 or certificate_bytes_left <= 0:
+                    report.skipped_files += 1
+                    if not certificate_limit_reported:
+                        report.errors.append(f"{relative_file}: certificate scan budget exhausted")
+                        certificate_limit_reported = True
+                    continue
+                certificate_files_left -= 1
+                limit = min(_CERTIFICATE_LIMITS.max_file_size, certificate_bytes_left)
+                with path.open("rb") as certificate_file:
+                    data = certificate_file.read(limit + 1)
+                certificate_bytes_left -= len(data)
+                if len(data) > limit:
+                    raise OSError("certificate file exceeds remaining scan size limit")
+                certificates, errors = certificate_detections(data, suffix)
+                for line, detected in certificates:
+                    finding = _make_finding(
+                        relative_file=relative_file,
+                        line=line,
+                        column=1,
+                        language="x509",
+                        library=detected.library,
+                        operation=detected.operation,
+                        algorithm=detected.algorithm,
+                        evidence=detected.evidence or "",
+                        metadata=detected.metadata,
+                    )
+                    if finding:
+                        report.findings.append(finding)
+                report.errors.extend(f"{relative_file}: {error}" for error in errors)
+                if errors and not certificates:
+                    report.skipped_files += 1
+                else:
+                    report.scanned_files += 1
+                continue
+            source = path.read_text(encoding="utf-8")
             if suffix == ".py":
                 findings = scan_python(source, relative_file)
             elif suffix == ".java":
@@ -436,7 +328,7 @@ def _scan_prepared_path(root: Path) -> ScanReport:
                 findings = scan_javascript(source, relative_file, suffix)
             report.findings.extend(findings)
             report.scanned_files += 1
-        except (OSError, SyntaxError, UnicodeError) as exc:
+        except (OSError, RecursionError, SyntaxError, UnicodeError) as exc:
             report.errors.append(f"{relative_file}: {exc}")
             report.skipped_files += 1
     report.findings.sort(key=lambda item: (item.file, item.line, item.column, item.rule_id))

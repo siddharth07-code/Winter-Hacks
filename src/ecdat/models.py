@@ -20,7 +20,10 @@ class Primitive(StrEnum):
     SYMMETRIC = "symmetric"
     ASYMMETRIC = "asymmetric"
     SIGNATURE = "signature"
+    KEY_AGREEMENT = "key_agreement"
     KEY_DERIVATION = "key_derivation"
+    PROTOCOL = "protocol"
+    CERTIFICATE = "certificate"
     UNKNOWN = "unknown"
 
 

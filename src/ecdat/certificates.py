@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import re
+
+from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import PublicKeyAlgorithmOID, SignatureAlgorithmOID
+
+from .discovery import Detection, curve_metadata
+
+CERTIFICATE_SUFFIXES = {".pem", ".crt", ".cer", ".cert", ".der"}
+_PEM_BOUNDARY = re.compile(rb"^-----(BEGIN|END) CERTIFICATE-----[ \t]*\r?$", re.MULTILINE)
+_PUBLIC_KEY_NAMES = {
+    PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5: "RSA",
+    PublicKeyAlgorithmOID.RSASSA_PSS: "RSASSA-PSS",
+    PublicKeyAlgorithmOID.EC_PUBLIC_KEY: "EC",
+    PublicKeyAlgorithmOID.DSA: "DSA",
+    PublicKeyAlgorithmOID.ED25519: "Ed25519",
+    PublicKeyAlgorithmOID.ED448: "Ed448",
+    PublicKeyAlgorithmOID.X25519: "X25519",
+    PublicKeyAlgorithmOID.X448: "X448",
+}
+_SIGNATURE_NAMES = {}
+for _name, _oid in vars(SignatureAlgorithmOID).items():
+    _family, _, _digest = _name.partition("_WITH_")
+    if _family in {"RSA", "ECDSA", "DSA"} and _digest:
+        if _digest.startswith("SHA") and not _digest.startswith("SHA3_"):
+            _digest = _digest.replace("SHA", "SHA-", 1)
+        _SIGNATURE_NAMES[_oid] = f"{_family} with {_digest.replace('_', '-')}"
+_SIGNATURE_NAMES.update(
+    {
+        SignatureAlgorithmOID.RSASSA_PSS: "RSASSA-PSS",
+        SignatureAlgorithmOID.ED25519: "Ed25519",
+        SignatureAlgorithmOID.ED448: "Ed448",
+    }
+)
+
+
+def _certificate_detection(certificate: x509.Certificate, encoding: str) -> Detection:
+    key_oid = certificate.public_key_algorithm_oid
+    signature_oid = certificate.signature_algorithm_oid
+    metadata: dict[str, object] = {
+        "format": encoding,
+        "fingerprint_sha256": certificate.fingerprint(hashes.SHA256()).hex(),
+        "subject_public_key_algorithm": _PUBLIC_KEY_NAMES.get(key_oid, key_oid.dotted_string),
+        "subject_public_key_algorithm_oid": key_oid.dotted_string,
+        "certificate_signature_algorithm": _SIGNATURE_NAMES.get(
+            signature_oid, signature_oid.dotted_string
+        ),
+        "certificate_signature_algorithm_oid": signature_oid.dotted_string,
+    }
+    try:
+        signature_hash = certificate.signature_hash_algorithm
+    except (UnsupportedAlgorithm, ValueError):
+        signature_hash = None
+    if signature_hash is not None:
+        metadata["certificate_signature_hash"] = signature_hash.name
+    if key_oid == PublicKeyAlgorithmOID.EC_PUBLIC_KEY:
+        try:
+            public_key = certificate.public_key()
+        except (UnsupportedAlgorithm, ValueError):
+            public_key = None
+        if isinstance(public_key, ec.EllipticCurvePublicKey):
+            metadata.update(curve_metadata(public_key.curve.name))
+    return Detection("x509", "X509", "certificate", metadata, f"X.509 {encoding} certificate")
+
+
+def certificate_detections(
+    data: bytes, suffix: str
+) -> tuple[list[tuple[int, Detection]], list[str]]:
+    detections: list[tuple[int, Detection]] = []
+    errors: list[str] = []
+    start: int | None = None
+    line = 1
+    start_line = 1
+    previous = 0
+    has_pem_boundary = False
+    for marker in _PEM_BOUNDARY.finditer(data):
+        has_pem_boundary = True
+        line += data.count(b"\n", previous, marker.start())
+        previous = marker.start()
+        if marker[1] == b"BEGIN":
+            if start is not None:
+                errors.append(f"line {start_line}: unterminated X.509 PEM block")
+            start, start_line = marker.start(), line
+        elif start is None:
+            errors.append(f"line {line}: unmatched X.509 PEM end marker")
+        else:
+            try:
+                cert = x509.load_pem_x509_certificate(data[start : marker.end()])
+                detections.append((start_line, _certificate_detection(cert, "PEM")))
+            except (ValueError, UnsupportedAlgorithm):
+                errors.append(f"line {start_line}: malformed X.509 PEM certificate")
+            start = None
+    if start is not None:
+        errors.append(f"line {start_line}: unterminated X.509 PEM block")
+    if has_pem_boundary:
+        return detections, errors
+    if b"-----BEGIN CERTIFICATE-----" in data:
+        return [], ["malformed X.509 PEM certificate marker"]
+    if b"-----BEGIN " in data:
+        return [], []
+    if suffix == ".pem":
+        return [], ["missing X.509 PEM certificate marker"]
+    try:
+        cert = x509.load_der_x509_certificate(data)
+        return [(1, _certificate_detection(cert, "DER"))], []
+    except (ValueError, UnsupportedAlgorithm):
+        return [], ["malformed X.509 DER certificate"]

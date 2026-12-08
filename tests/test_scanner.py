@@ -40,6 +40,8 @@ def test_scans_java_standard_library_factories() -> None:
         (10, "javax.crypto.Cipher", "construct", "3DES"),
         (11, "java.security.Signature", "construct", "RSA"),
         (12, "java.security.KeyPairGenerator", "key_generation", "RSA"),
+        (22, "java.security.Signature", "signature", "ECDSA"),
+        (23, "java.security.KeyPairGenerator", "key_generation", "Elliptic Curve"),
     ]
     digest = report.findings[0]
     assert digest.column == 9

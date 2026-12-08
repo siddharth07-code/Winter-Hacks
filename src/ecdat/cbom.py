@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -19,6 +20,7 @@ _PRIMITIVE_MAP = {
     Primitive.SYMMETRIC: "block-cipher",
     Primitive.ASYMMETRIC: "pke",
     Primitive.SIGNATURE: "signature",
+    Primitive.KEY_AGREEMENT: "key-agree",
     Primitive.KEY_DERIVATION: "kdf",
     Primitive.UNKNOWN: "unknown",
 }
@@ -36,7 +38,15 @@ def _library_ref(dependency: DeclaredDependency) -> str:
     return f"pkg/{dependency.ecosystem}/{dependency.name}"
 
 
-def _algorithm_component(algorithm: str, findings: list[CryptoFinding]) -> dict[str, Any]:
+def _crypto_ref(finding: CryptoFinding) -> str:
+    if finding.primitive == Primitive.PROTOCOL:
+        return "crypto/protocol/tls"
+    if finding.primitive == Primitive.CERTIFICATE:
+        return f"crypto/certificate/{finding.metadata['fingerprint_sha256']}"
+    return _algorithm_ref(finding.algorithm)
+
+
+def _crypto_component(ref: str, findings: list[CryptoFinding]) -> dict[str, Any]:
     representative = findings[0]
     operations = sorted({finding.operation for finding in findings})
     libraries = sorted({finding.library for finding in findings})
@@ -51,16 +61,35 @@ def _algorithm_component(algorithm: str, findings: list[CryptoFinding]) -> dict[
         }
         for finding in findings
     ]
+    if representative.primitive == Primitive.PROTOCOL:
+        crypto_properties = {"assetType": "protocol", "protocolProperties": {"type": "tls"}}
+    elif representative.primitive == Primitive.CERTIFICATE:
+        formats = {item.metadata["format"] for item in findings}
+        certificate_properties = (
+            {"certificateFormat": next(iter(formats))} if len(formats) == 1 else {}
+        )
+        crypto_properties = {
+            "assetType": "certificate",
+            "certificateProperties": certificate_properties,
+        }
+    else:
+        crypto_properties = {
+            "assetType": "algorithm",
+            "algorithmProperties": {"primitive": _PRIMITIVE_MAP[representative.primitive]},
+        }
+    occurrence_metadata = [
+        {
+            "name": f"ecdat:occurrence/{finding.finding_id}",
+            "value": json.dumps(finding.metadata, sort_keys=True),
+        }
+        for finding in findings
+        if finding.metadata
+    ]
     return {
         "type": "cryptographic-asset",
-        "name": algorithm,
-        "bom-ref": _algorithm_ref(algorithm),
-        "cryptoProperties": {
-            "assetType": "algorithm",
-            "algorithmProperties": {
-                "primitive": _PRIMITIVE_MAP[representative.primitive],
-            },
-        },
+        "name": representative.algorithm,
+        "bom-ref": ref,
+        "cryptoProperties": crypto_properties,
         "evidence": {"occurrences": occurrences},
         "properties": [
             {"name": "ecdat:risk", "value": representative.risk.value},
@@ -71,6 +100,7 @@ def _algorithm_component(algorithm: str, findings: list[CryptoFinding]) -> dict[
             {"name": "ecdat:operations", "value": ",".join(operations)},
             {"name": "ecdat:libraries", "value": ",".join(libraries)},
             {"name": "ecdat:rules", "value": ",".join(rules)},
+            *occurrence_metadata,
         ],
     }
 
@@ -108,9 +138,10 @@ def build_cbom(
 ) -> dict[str, Any]:
     grouped: dict[str, list[CryptoFinding]] = defaultdict(list)
     for finding in report.findings:
-        grouped[finding.algorithm].append(finding)
+        grouped[_crypto_ref(finding)].append(finding)
 
-    algorithm_components = [_algorithm_component(name, grouped[name]) for name in sorted(grouped)]
+    ordered_refs = sorted(grouped, key=lambda ref: (grouped[ref][0].algorithm, ref))
+    crypto_components = [_crypto_component(ref, grouped[ref]) for ref in ordered_refs]
     crypto_dependencies = [item for item in dependencies if item.crypto_relevant]
     grouped_dependencies: dict[tuple[str, str], list[DeclaredDependency]] = defaultdict(list)
     for dependency in crypto_dependencies:
@@ -118,7 +149,7 @@ def build_cbom(
     library_components = [
         _dependency_component(grouped_dependencies[key]) for key in sorted(grouped_dependencies)
     ]
-    components = algorithm_components + library_components
+    components = crypto_components + library_components
     root_ref = f"application/{_slug(application_name)}"
     component_refs = [component["bom-ref"] for component in components]
 

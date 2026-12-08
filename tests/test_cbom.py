@@ -47,6 +47,8 @@ def test_builds_cyclonedx_16_cbom_with_native_crypto_assets() -> None:
         "3DES",
         "AES",
         "DES",
+        "ECDSA",
+        "Elliptic Curve",
         "MD5",
         "RSA",
         "SHA-1",
