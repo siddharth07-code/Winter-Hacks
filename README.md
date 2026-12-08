@@ -9,7 +9,9 @@ dependency graph, quantum-risk engine, migration planner, and sandbox verifier.
 ## Current milestone
 
 - Python scanning through the standard-library AST
-- JavaScript and TypeScript scanning through Tree-sitter ASTs
+- JavaScript, TypeScript, Java, and Go scanning through Tree-sitter
+- Java discovery for literal algorithms in standard cryptography factories
+- Go discovery for direct calls to standard crypto packages, including aliased imports
 - Shared, versioned finding schema
 - Initial rules for hashes, symmetric cryptography, RSA, and elliptic curves
 - Python and Node manifest discovery for crypto-relevant dependencies
@@ -35,7 +37,7 @@ tests/fixtures/        reproducible vulnerable/safe crypto examples
 tests/                 unit and integration tests
 ```
 
-This first slice deliberately performs discovery only. It never executes the
+ECDAT performs static discovery. It never executes the
 repository being scanned. ZIP archives are extracted into an automatically
 cleaned temporary directory; traversal paths, symlinks, encrypted members,
 oversized members, excessive file counts, and excessive expanded sizes are rejected.
