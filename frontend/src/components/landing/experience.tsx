@@ -11,6 +11,7 @@ const shots = [
   { name: "evolve", title: "Plan for post-quantum", truck: -.6, lift: -.57, dolly: 8.95, roll: -.058 },
   { name: "explore", title: "Start with your source", truck: 0, lift: -.11, dolly: 8.45, roll: 0 },
 ];
+const sceneSeconds = 3.55;
 
 export function Experience({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
@@ -32,7 +33,9 @@ export function Experience({ children }: { children: ReactNode }) {
     const { truck, lift, dolly, roll } = shots[0];
     const camera = { beat: 0, truck, lift, dolly, roll, dive: 0 };
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const playhead = { time: 0 };
+    const pace = { rate: 1 };
+    let playhead = 0;
+    let velocity = 0;
     let current = 0;
     let target = 0;
     let playback: gsap.core.Tween | undefined;
@@ -79,22 +82,59 @@ export function Experience({ children }: { children: ReactNode }) {
       }
     }
 
-    function change(offset: number) {
-      const next = gsap.utils.clamp(0, shots.length - 1, target + offset);
+    const easePace = gsap.quickTo(pace, "rate", {
+      duration: .32,
+      ease: "sine.inOut",
+      onUpdate: () => { playback?.timeScale(pace.rate); },
+    });
+    function nudge(strength: number) {
+      easePace(1 + .115 * gsap.utils.clamp(0, 1, strength));
+    }
+
+    function change(offset: number, strength = 0) {
+      const moving = playhead !== target;
+      const reversing = moving && offset * (target - playhead) < 0;
+      if (moving && !reversing) {
+        if (strength) nudge(strength);
+        return;
+      }
+      const next = gsap.utils.clamp(0, shots.length - 1, reversing
+        ? offset < 0 ? Math.floor(playhead) : Math.ceil(playhead)
+        : target + offset);
       if (next === target) return;
+      const start = playhead;
+      const distance = next - start;
+      const duration = Math.max(.48, Math.abs(distance) * sceneSeconds);
+      // Carry the current velocity through reversal without overshooting the active segment.
+      const tangentLimit = (velocity * distance < 0 ? Math.abs(target - start) * 4.8 : Math.abs(distance) * 2.8);
+      const tangent = Math.sign(velocity) * Math.min(Math.abs(velocity) * duration / pace.rate, tangentLimit);
       target = next;
       playback?.kill();
       if (preference.matches) {
-        playhead.time = next;
+        playhead = next;
+        velocity = 0;
         timeline.time(next);
         return;
       }
-      playback = gsap.to(playhead, {
-        time: next,
-        duration: gsap.utils.clamp(.55, 1.55, Math.abs(next - playhead.time) * .98),
-        ease: "power2.out",
-        onUpdate: () => timeline.time(playhead.time),
-      });
+      const clock = { progress: 0 };
+      playback = gsap.to(clock, {
+        progress: 1,
+        duration,
+        ease: "none",
+        onUpdate: () => {
+          const t = clock.progress;
+          const remaining = 1 - t;
+          playhead = start + distance * t * t * (3 - 2 * t) + tangent * t * remaining * remaining;
+          velocity = (6 * t * remaining * distance + remaining * (1 - 3 * t) * tangent) * pace.rate / duration;
+          timeline.time(playhead);
+        },
+        onComplete: () => {
+          playhead = next;
+          velocity = 0;
+          easePace(1);
+        },
+      }).timeScale(pace.rate);
+      nudge(strength);
     }
     step.current = change;
 
@@ -103,7 +143,8 @@ export function Experience({ children }: { children: ReactNode }) {
       if (preference.matches) {
         playback?.kill();
         timeline.time(target);
-        playhead.time = target;
+        playhead = target;
+        velocity = 0;
         simulation?.suspend(true);
         return;
       }
@@ -135,7 +176,6 @@ export function Experience({ children }: { children: ReactNode }) {
     let lastWheel = -Infinity;
     let wheelDirection = 0;
     let wheelDistance = 0;
-    let wheelConsumed = false;
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey || event.defaultPrevented) return;
       const axis = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
@@ -145,18 +185,22 @@ export function Experience({ children }: { children: ReactNode }) {
       const delta = axis * unit;
       const direction = Math.sign(delta);
       const now = performance.now();
-      // Trackpad momentum stays in the same gesture. A reversal can redirect the live timeline.
-      if (now - lastWheel > 165 || direction !== wheelDirection) {
+      if (now - lastWheel > 180) {
         wheelDistance = 0;
-        wheelConsumed = false;
+        wheelDirection = 0;
       }
       lastWheel = now;
-      wheelDirection = direction;
-      if (wheelConsumed) return;
-      wheelDistance += Math.abs(delta);
-      if (wheelDistance >= 42) {
-        wheelConsumed = true;
-        change(direction);
+      if (direction === wheelDirection) {
+        wheelDistance = 0;
+        if (direction * (target - playhead) > .015 && Math.abs(delta) > 24) nudge(Math.abs(delta) / 110);
+        return;
+      }
+      wheelDistance += delta;
+      if (Math.abs(wheelDistance) >= 42) {
+        wheelDirection = Math.sign(wheelDistance);
+        const strength = Math.abs(wheelDistance) / 110;
+        wheelDistance = 0;
+        change(wheelDirection, strength);
       }
     };
     document.addEventListener("wheel", wheel, { passive: false });
@@ -186,6 +230,7 @@ export function Experience({ children }: { children: ReactNode }) {
       generation++;
       step.current = () => {};
       playback?.kill();
+      easePace.tween.kill();
       timeline.kill();
       simulation?.dispose();
       preference.removeEventListener("change", motionPreference);

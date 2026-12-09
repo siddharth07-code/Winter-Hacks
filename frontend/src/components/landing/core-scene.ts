@@ -5,8 +5,8 @@ import {
 import { between, graph, latticeLinks, links, nodeRisk, tau, type Point } from "./core-geometry";
 import { fragmentShader, vertexShader } from "./core-shaders";
 
-const desktopCount = 16_800;
-const mobileCount = 6_200;
+const desktopCount = 24_800;
+const mobileCount = 8_800;
 
 function samples(count: number, lines: boolean): BufferGeometry {
   const buffers = Array.from({ length: 5 }, () => new Float32Array(count * 3));
@@ -43,9 +43,11 @@ function samples(count: number, lines: boolean): BufferGeometry {
     const [u, v] = latticeLinks[Math.floor(random() * latticeLinks.length)];
     const finale: Point = [angle, random(), -noise];
     if (seed < .095) {
-      const distance = 3.55 + Math.pow(random(), .68) * 3.8;
-      const halo: Point = [Math.cos(angle) * distance, Math.sin(angle) * distance * .82, noise * 5];
-      write(i, halo, halo, halo, halo, [seed, 0, 1]);
+      const near = seed < .018;
+      const distance = (near ? 2.65 : 3.02) + Math.pow(random(), .67) * (near ? 4.7 : 5.6);
+      const depth = near ? .95 + Math.abs(noise) * 2.2 : -1.95 - Math.abs(noise) * 6.4;
+      const dust: Point = [Math.cos(angle) * distance, Math.sin(angle) * distance * .97, depth];
+      write(i, dust, dust, dust, dust, [seed, 0, near ? 2 : 1]);
       continue;
     }
     const nodeIndex = Math.floor(random() * graph.length);

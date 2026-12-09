@@ -62,8 +62,9 @@
 .heroDescription {
   color: var(--scene-muted);
   font-size: clamp(1.06rem, 1.95vw, 1.65rem);
-  letter-spacing: .035em;
-  margin: 1.24rem auto 0;
+  letter-spacing: .017em;
+  line-height: 1.35;
+  margin: clamp(1.15rem, 2.35vw, 1.95rem) auto 0;
   text-shadow: 0 2px 10px var(--scene-bg);
 }
 
@@ -125,7 +126,7 @@
 
 @media (max-width: 720px) {
   .title { font-size: clamp(4.75rem, 18.4vw, 8rem); }
-  .heroDescription { margin-top: .65rem; }
+  .heroDescription { margin-top: .94rem; }
   .magnetic { margin-top: 1.15rem; }
   .editorial { margin-bottom: max(6.6rem, calc(env(safe-area-inset-bottom) + 5rem)); }
   .chapter[data-slide="assess"] .chapterCopy { margin-left: 0; }
@@ -136,6 +137,7 @@
 
 @media (max-height: 475px) {
   .title { font-size: clamp(3.75rem, 13vw, 8rem); }
+  .heroDescription { margin-top: .85rem; }
   .chapter h2 { font-size: clamp(2.25rem, 8vh, 4rem); }
   .editorial { margin-bottom: 4.8rem; }
   .magnetic { margin-top: .8rem; }

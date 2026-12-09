@@ -5,6 +5,7 @@ declare global {
     coreFrames: number;
     coreMorph: number[];
     coreDive: number[];
+    coreArrival: number;
   }
 }
 
@@ -17,6 +18,7 @@ async function instrument(page: Page) {
     window.coreFrames = 0;
     window.coreMorph = [];
     window.coreDive = [];
+    window.coreArrival = 0;
     const names = new WeakMap<WebGLUniformLocation, string>();
     const gl = WebGL2RenderingContext.prototype;
     const { drawArrays, uniform1f, getUniformLocation } = gl;
@@ -26,7 +28,10 @@ async function instrument(page: Page) {
       return location;
     };
     gl.uniform1f = function (location, value) {
-      if (location && names.get(location) === "uStage") window.coreMorph.push(value);
+      if (location && names.get(location) === "uStage") {
+        window.coreMorph.push(value);
+        if (!window.coreArrival && Math.abs(value - 1) < .00002) window.coreArrival = performance.now();
+      }
       if (location && names.get(location) === "uDive") window.coreDive.push(value);
       return uniform1f.call(this, location, value);
     };
@@ -118,7 +123,7 @@ test.describe("cinematic sequence", () => {
             const index = window.coreMorph.length;
             document.dispatchEvent(new WheelEvent("wheel", { deltaY: -95, cancelable: true }));
             resolve({ index, value });
-          } else if (performance.now() - started < 1100) requestAnimationFrame(observe);
+          } else if (performance.now() - started < 2200) requestAnimationFrame(observe);
           else reject(new Error("No intermediate morph found"));
         }
         requestAnimationFrame(observe);
@@ -131,9 +136,29 @@ test.describe("cinematic sequence", () => {
     if (!isMobile) {
       await expect.poll(() => page.locator("[data-glyph]").first().evaluate((node) => Number(getComputedStyle(node).opacity))).toBeGreaterThan(.18);
     }
+    let firstTransitionMs = 0;
     for (let shot = 1; shot < chapters.length; shot++) {
-      await advance(page, isMobile);
+      const started = shot === 1 ? await page.evaluate(() => {
+        window.coreArrival = 0;
+        return performance.now();
+      }) : 0;
+      if (shot === 1 && !isMobile) {
+        await page.evaluate(async () => {
+          for (let i = 0; i < 14; i++) document.dispatchEvent(new WheelEvent("wheel", { deltaY: 12, cancelable: true }));
+          // Separate flicks during the active move must never queue a later scene.
+          for (let i = 0; i < 3; i++) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 220));
+            document.dispatchEvent(new WheelEvent("wheel", { deltaY: 126, cancelable: true }));
+          }
+        });
+      } else await advance(page, isMobile);
       await waitForShot(page, shot);
+      if (shot === 1) {
+        await expect.poll(() => page.evaluate(() => window.coreArrival)).toBeGreaterThan(0);
+        firstTransitionMs = await page.evaluate((time) => Math.round(window.coreArrival - time), started);
+        expect(firstTransitionMs).toBeGreaterThanOrEqual(3000);
+        expect(firstTransitionMs).toBeLessThan(4000);
+      }
       await expect(page.locator(`[data-slide="${chapters[shot]}"]`)).toHaveCSS("opacity", "1");
       expect(await canvas.evaluate((node, old) => node === old, original)).toBe(true);
       await page.screenshot({ path: testInfo.outputPath(`${chapters[shot]}.png`) });
@@ -158,7 +183,7 @@ test.describe("cinematic sequence", () => {
     });
     await expect.poll(() => sampleFrames(page, 350)).toBe(0);
     await testInfo.attach("render-sample", {
-      body: JSON.stringify({ density, dpr, activeDrawsOver500ms: activeFrames, offscreenDrawsOver350ms: 0, peakDive }),
+      body: JSON.stringify({ density, dpr, activeDrawsOver500ms: activeFrames, offscreenDrawsOver350ms: 0, peakDive, firstTransitionMs }),
       contentType: "application/json",
     });
     await page.evaluate(() => document.querySelector("#performance-spacer")?.remove());

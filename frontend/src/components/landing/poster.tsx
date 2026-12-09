@@ -7,19 +7,21 @@ const project = ([x, y, z]: Point) => {
 };
 const outline = (points: Point[]) => points.map((point, i) => `${i ? "L" : "M"}${project(point).join(" ")}`).join("");
 const horizonPaths = ["", "", ""];
-for (let i = 0; i < 2300; i++) {
-  const stream = i / 2300;
+for (let i = 0; i < 2800; i++) {
+  const stream = i / 2800;
   const phase = i * tau * .381966;
   const sin = Math.sin(phase);
-  const radius = 1.12 + 2.62 * stream ** 1.41;
+  const radius = 1.12 + (i % 5 === 0 ? 1.36 : 3.53) * stream ** 1.41;
   const x = radius * Math.cos(phase);
-  const y = radius * sin * .45 + Math.max(0, sin) ** 2 * (1.16 - .52 * stream)
-    + .14 * Math.sin(i * 2.4);
+  const rear = Math.max(0, sin) ** 2;
+  const front = Math.max(0, -sin) ** 2;
+  const y = radius * sin * .49 + rear * (1.36 - .52 * stream) - front * (.43 - .15 * stream)
+    + .26 * Math.sin(x * .77) * (1 - rear) + (.14 + stream * .35) * Math.sin(i * 2.4);
   const distance = x * x + y * y;
   if (distance < .036) continue;
   const curvature = Math.sqrt((distance + 1.74 * Math.exp(-.4 * distance)) / distance);
   const point = project([curvature * (.98 * x - .2 * y), curvature * (.2 * x + .98 * y), sin * radius * .32]);
-  const highlight = distance < 1.12 && sin > .44 && i % 4 === 0;
+  const highlight = distance < .93 && Math.abs(sin) > .42 && i % 3 === 0;
   horizonPaths[highlight ? 2 : i % 2] += `M${point.join(" ")}h.05`;
 }
 
