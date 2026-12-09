@@ -1,0 +1,305 @@
+import {
+  AdditiveBlending, BufferAttribute, BufferGeometry, LineSegments, PerspectiveCamera,
+  Points, Scene, ShaderMaterial, Vector2, WebGLRenderer,
+} from "three";
+import { between, graph, latticeLinks, links, nodeRisk, tau, type Point } from "./core-geometry";
+import { fragmentShader, vertexShader } from "./core-shaders";
+
+const desktopCount = 16_800;
+const mobileCount = 6_200;
+
+function samples(count: number, lines: boolean): BufferGeometry {
+  const buffers = Array.from({ length: 5 }, () => new Float32Array(count * 3));
+  let state = 16807;
+  const random = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  const write = (index: number, start: Point, network: Point, grid: Point, end: Point, meta: Point) => {
+    const offset = index * 3;
+    buffers[0].set(start, offset);
+    buffers[1].set(network, offset);
+    buffers[2].set(grid, offset);
+    buffers[3].set(end, offset);
+    buffers[4].set(meta, offset);
+  };
+
+  for (let i = 0; i < count; i++) {
+    const seed = random();
+    const t = random();
+    const angle = t * tau;
+    if (lines) {
+      const segment = Math.floor(i / 2);
+      const [a, b, risk] = links[segment % links.length];
+      const edge = latticeLinks[segment];
+      const endpoint = i % 2;
+      write(i, graph[a], graph[endpoint ? b : a], edge[endpoint], graph[a], [.65, risk, Number(segment >= links.length)]);
+      continue;
+    }
+    const orbit = random();
+    const noise = random() - .5;
+    const core: Point = [angle, orbit, noise];
+    const [a, b, edgeRisk] = links[Math.floor(random() * links.length)];
+    const [u, v] = latticeLinks[Math.floor(random() * latticeLinks.length)];
+    const finale: Point = [angle, random(), -noise];
+    if (seed < .095) {
+      const distance = 3.55 + Math.pow(random(), .68) * 3.8;
+      const halo: Point = [Math.cos(angle) * distance, Math.sin(angle) * distance * .82, noise * 5];
+      write(i, halo, halo, halo, halo, [seed, 0, 1]);
+      continue;
+    }
+    const nodeIndex = Math.floor(random() * graph.length);
+    const atNode = random() < .57;
+    const graphPoint = atNode ? graph[nodeIndex] : between(graph[a], graph[b], t);
+    const perturbation = atNode ? .18 + .08 * Number(nodeRisk[nodeIndex] === 4) : .032;
+    const phi = random() * tau;
+    const r = Math.sqrt(random()) * perturbation;
+    const network: Point = [graphPoint[0] + Math.cos(phi) * r, graphPoint[1] + Math.sin(phi) * r, graphPoint[2] + noise * .4];
+    const grid = between(u, v, random() < .39 ? Math.round(t) : t);
+    grid[0] += noise * .115;
+    grid[1] += (random() - .5) * .115;
+    grid[2] += (random() - .5) * .16;
+    write(i, core, network, grid, finale, [seed, atNode ? nodeRisk[nodeIndex] : edgeRisk, 0]);
+  }
+
+  const geometry = new BufferGeometry();
+  ["position", "aGraph", "aLattice", "aFinale", "aMeta"].forEach((name, i) => {
+    geometry.setAttribute(name, new BufferAttribute(buffers[i], 3));
+  });
+  return geometry;
+}
+
+export function createCore(canvas: HTMLCanvasElement, stage: HTMLElement, glyphs: HTMLElement[]) {
+  const context = canvas.getContext("webgl2", { alpha: true, antialias: false, powerPreference: "low-power" });
+  if (!context) return null;
+
+  const renderer = new WebGLRenderer({ canvas, context, alpha: true, antialias: false });
+  const coarse = matchMedia("(pointer: coarse)");
+  const scene = new Scene();
+  const camera = new PerspectiveCamera(37, 1, .1, 30);
+  camera.position.set(0, -.11, 8.7);
+
+  const state = { stage: 0, truck: 0, lift: -.11, dolly: 8.7, roll: 0, dive: 0 };
+  const uniforms = {
+    uStage: { value: 0 }, uDive: { value: 0 }, uTime: { value: 0 }, uDpr: { value: 1 },
+    uAspect: { value: 1 }, uPointer: { value: new Vector2(0, 0) }, uForce: { value: 0 },
+  };
+  const geometry = samples(coarse.matches ? mobileCount : desktopCount, false);
+  const wire = samples(latticeLinks.length * 2, true);
+  const options = { uniforms, vertexShader, fragmentShader, transparent: true, blending: AdditiveBlending, depthWrite: false };
+  const dotsMaterial = new ShaderMaterial(options);
+  const wireMaterial = new ShaderMaterial({ ...options, defines: { QY_LINES: 1 } });
+  const dots = new Points(geometry, dotsMaterial);
+  const edges = new LineSegments(wire, wireMaterial);
+  dots.frustumCulled = edges.frustumCulled = false;
+  scene.add(edges, dots);
+
+  const target = new Vector2();
+  const trails = glyphs.map(() => new Vector2());
+  let frame = 0;
+  let visible = false;
+  let lost = false;
+  let suspended = false;
+  let width = 0;
+  let height = 0;
+  let force = 0;
+  let targetForce = 0;
+  let lastTick = 0;
+  let lastRender = 0;
+  let activeUntil = 0;
+  let time = 0;
+  let touchTimer = 0;
+  let slowFrames = 0;
+  let degraded = false;
+  let ready = false;
+  let showingTrail = false;
+
+  function resize() {
+    width = stage.clientWidth;
+    height = stage.clientHeight;
+    if (!width || !height) return;
+    const constrained = coarse.matches || width < 760;
+    const density = constrained
+      ? degraded ? 3_300 : mobileCount
+      : degraded ? 8_400 : desktopCount;
+    const count = Math.min(geometry.getAttribute("position").count, density);
+    const dpr = Math.min(window.devicePixelRatio || 1, degraded ? 1 : constrained ? 1.25 : 1.55);
+    geometry.setDrawRange(0, count);
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    scene.scale.setScalar(Math.min(1.09, camera.aspect * 1.05));
+    uniforms.uAspect.value = camera.aspect;
+    uniforms.uDpr.value = dpr;
+    stage.dataset.particles = String(count);
+    requestFrame();
+  }
+
+  function requestFrame() {
+    if (!frame && visible && !lost && !suspended && !document.hidden) frame = requestAnimationFrame(tick);
+  }
+
+  function wake() {
+    activeUntil = performance.now() + (coarse.matches ? 750 : 1200);
+    requestFrame();
+  }
+
+  function stop() {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    lastTick = lastRender = 0;
+    slowFrames = 0;
+  }
+
+  function tick(now: number) {
+    frame = 0;
+    if (!width || !height) return;
+    const since = lastTick ? now - lastTick : 16;
+    lastTick = now;
+    const moving = now < activeUntil || Math.abs(force - targetForce) > .003 || (!coarse.matches && (state.stage < .5 || state.stage > 3.98));
+    const interval = coarse.matches || degraded ? (moving ? 30 : 46) : moving ? 15 : 30;
+    if (lastRender && now - lastRender < interval) {
+      requestFrame();
+      return;
+    }
+
+    if (!degraded && lastRender && since > 29) slowFrames++;
+    else slowFrames = Math.max(0, slowFrames - 1);
+    if (slowFrames >= 18) {
+      degraded = true;
+      resize();
+    }
+
+    const dt = lastRender ? Math.min(now - lastRender, 50) / 1000 : .016;
+    lastRender = now;
+    const weight = 1 - Math.exp(-dt * 9);
+    time += dt;
+    force += (targetForce - force) * weight;
+    if (force < .003) force = 0;
+    uniforms.uPointer.value.lerp(target, weight);
+    uniforms.uForce.value = force;
+    uniforms.uTime.value = time;
+    uniforms.uStage.value = state.stage;
+    uniforms.uDive.value = state.dive;
+    camera.position.set(state.truck * Math.min(1, camera.aspect ** 2), state.lift, state.dolly);
+    camera.rotation.z = state.roll;
+    edges.visible = state.stage > .43 && state.stage < 3.99;
+
+    if (!coarse.matches && (force > 0 || showingTrail)) {
+      showingTrail = force > 0;
+      glyphs.forEach((glyph, index) => {
+        const point = trails[index];
+        point.lerp(index ? trails[index - 1] : target, weight * (.77 - index * .09));
+        const x = (point.x + 1) * .5 * width + 14 + index * 6;
+        const y = (1 - point.y) * .5 * height + 13 + index * 9;
+        glyph.style.transform = `translate3d(${x}px,${y}px,0)`;
+        glyph.style.opacity = String(force * (.64 - .12 * index));
+      });
+    }
+
+    renderer.render(scene, camera);
+    if (!ready && !lost) {
+      ready = true;
+      stage.dataset.scene = "webgl";
+    }
+    requestFrame();
+  }
+
+  function move(event: PointerEvent) {
+    if (!visible || lost || suspended || (event.pointerType === "touch" && event.type !== "pointerdown")) return;
+    const bounds = stage.getBoundingClientRect();
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
+    if (x < 0 || x > bounds.width || y < 0 || y > bounds.height) return;
+    target.set(x / bounds.width * 2 - 1, 1 - y / bounds.height * 2);
+    if (!force && !targetForce) {
+      uniforms.uPointer.value.copy(target);
+      trails.forEach((point) => point.copy(target));
+    }
+    targetForce = event.pointerType === "touch" ? .66 : 1;
+    if (event.pointerType === "touch") {
+      window.clearTimeout(touchTimer);
+      touchTimer = window.setTimeout(release, 230);
+    }
+    wake();
+  }
+
+  function release() {
+    window.clearTimeout(touchTimer);
+    targetForce = 0;
+    wake();
+  }
+
+  const visibility = () => {
+    if (!visible || document.hidden) {
+      stop();
+      window.clearTimeout(touchTimer);
+      targetForce = force = 0;
+      glyphs.forEach((glyph) => { glyph.style.opacity = "0"; });
+    } else wake();
+  };
+  const observe = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; visibility(); });
+  const size = new ResizeObserver(resize);
+  const contextLoss = (event: Event) => {
+    event.preventDefault();
+    stop();
+    lost = true;
+    ready = false;
+    delete stage.dataset.scene;
+  };
+  const contextRestore = () => {
+    lost = false;
+    resize();
+    wake();
+  };
+  renderer.debug.onShaderError = () => contextLoss(new Event("webglcontextlost"));
+
+  observe.observe(stage);
+  size.observe(stage);
+  document.addEventListener("visibilitychange", visibility);
+  document.addEventListener("pointermove", move, { passive: true });
+  document.addEventListener("pointerdown", move, { passive: true });
+  document.addEventListener("pointercancel", release);
+  document.documentElement.addEventListener("pointerleave", release);
+  canvas.addEventListener("webglcontextlost", contextLoss);
+  canvas.addEventListener("webglcontextrestored", contextRestore);
+
+  return {
+    state,
+    wake,
+    suspend(value: boolean) {
+      suspended = value;
+      if (value) {
+        stop();
+        window.clearTimeout(touchTimer);
+        targetForce = force = 0;
+        ready = false;
+        delete stage.dataset.scene;
+        glyphs.forEach((glyph) => { glyph.style.opacity = "0"; });
+      } else wake();
+    },
+    dispose() {
+      stop();
+      window.clearTimeout(touchTimer);
+      observe.disconnect();
+      size.disconnect();
+      document.removeEventListener("visibilitychange", visibility);
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerdown", move);
+      document.removeEventListener("pointercancel", release);
+      document.documentElement.removeEventListener("pointerleave", release);
+      canvas.removeEventListener("webglcontextlost", contextLoss);
+      canvas.removeEventListener("webglcontextrestored", contextRestore);
+      glyphs.forEach((glyph) => { glyph.style.opacity = "0"; });
+      geometry.dispose();
+      wire.dispose();
+      dotsMaterial.dispose();
+      wireMaterial.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      delete stage.dataset.scene;
+      delete stage.dataset.particles;
+    },
+  };
+}

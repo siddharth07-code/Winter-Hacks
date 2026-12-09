@@ -1,0 +1,226 @@
+"use client";
+
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import gsap from "gsap";
+import styles from "./landing.module.css";
+
+const shots = [
+  { name: "core", title: "Qyphra", truck: 0, lift: -.11, dolly: 8.7, roll: 0 },
+  { name: "discover", title: "Map your cryptography", truck: -.83, lift: -.66, dolly: 9.35, roll: -.055 },
+  { name: "assess", title: "Trace the risk", truck: .75, lift: -.5, dolly: 9.25, roll: .055 },
+  { name: "evolve", title: "Plan for post-quantum", truck: -.6, lift: -.57, dolly: 8.95, roll: -.058 },
+  { name: "explore", title: "Start with your source", truck: 0, lift: -.11, dolly: 8.45, roll: 0 },
+];
+
+export function Experience({ children }: { children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const step = useRef<(offset: number) => void>(() => {});
+  const touch = useRef<{ id: number; x: number; y: number } | null>(null);
+  const [active, setActive] = useState(0);
+
+  useEffect(() => {
+    const container = root.current;
+    const display = stage.current;
+    const surface = canvas.current;
+    if (!container || !display || !surface) return;
+
+    const panels = Array.from(container.querySelectorAll<HTMLElement>("[data-slide]"));
+    const content = panels.map((panel) => panel.querySelector<HTMLElement>("[data-copy]")).filter((el) => el !== null);
+    const glyphs = Array.from(display.querySelectorAll<HTMLElement>("[data-glyph]"));
+    const { truck, lift, dolly, roll } = shots[0];
+    const camera = { beat: 0, truck, lift, dolly, roll, dive: 0 };
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const playhead = { time: 0 };
+    let current = 0;
+    let target = 0;
+    let playback: gsap.core.Tween | undefined;
+    let simulation: ReturnType<typeof import("./core-scene").createCore> = null;
+    let generation = 0;
+
+    function sync() {
+      const index = Math.round(camera.beat);
+      if (index !== current) {
+        current = index;
+        if (display) display.dataset.beat = shots[index].name;
+        for (let i = 0; i < panels.length; i++) {
+          panels[i].inert = i !== index;
+          panels[i].setAttribute("aria-hidden", String(i !== index));
+        }
+        setActive(index);
+      }
+      if (!simulation) return;
+      simulation.state.stage = camera.beat;
+      simulation.state.truck = camera.truck;
+      simulation.state.lift = camera.lift;
+      simulation.state.dolly = camera.dolly;
+      simulation.state.roll = camera.roll;
+      simulation.state.dive = camera.dive;
+      simulation.wake();
+    }
+
+    const timeline = gsap.timeline({ paused: true, onUpdate: sync });
+    gsap.set(panels.slice(1), { opacity: 0 });
+    gsap.set(content.slice(1), { y: 18 });
+    for (let i = 1; i < shots.length; i++) {
+      const { truck, lift, dolly, roll } = shots[i];
+      const at = i - 1;
+      timeline.to(camera, { beat: i, duration: 1, ease: "none" }, at)
+        .to(panels[i - 1], { opacity: 0, duration: .5, ease: "sine.inOut" }, at + .08)
+        .to(content[i - 1], { y: -15, duration: .52, ease: "sine.inOut" }, at + .08)
+        .to(panels[i], { opacity: 1, duration: .56, ease: "sine.inOut" }, at + .37)
+        .to(content[i], { y: 0, duration: .58, ease: "sine.out" }, at + .37);
+      if (i === 1) {
+        timeline.to(camera, { truck: 0, lift: .19, dolly: 3.85, roll: -.10, dive: 1, duration: .57, ease: "power2.in" }, at)
+          .to(camera, { truck, lift, dolly, roll, dive: 0, duration: .43, ease: "power2.out" }, at + .57);
+      } else {
+        timeline.to(camera, { truck, lift, dolly, roll, duration: 1, ease: "sine.inOut" }, at);
+      }
+    }
+
+    function change(offset: number) {
+      const next = gsap.utils.clamp(0, shots.length - 1, target + offset);
+      if (next === target) return;
+      target = next;
+      playback?.kill();
+      if (preference.matches) {
+        playhead.time = next;
+        timeline.time(next);
+        return;
+      }
+      playback = gsap.to(playhead, {
+        time: next,
+        duration: gsap.utils.clamp(.55, 1.55, Math.abs(next - playhead.time) * .98),
+        ease: "power2.out",
+        onUpdate: () => timeline.time(playhead.time),
+      });
+    }
+    step.current = change;
+
+    function motionPreference() {
+      const request = ++generation;
+      if (preference.matches) {
+        playback?.kill();
+        timeline.time(target);
+        playhead.time = target;
+        simulation?.suspend(true);
+        return;
+      }
+      if (simulation) {
+        simulation.suspend(false);
+        sync();
+        return;
+      }
+      void import("./core-scene").then(({ createCore }) => {
+        if (generation !== request) return;
+        simulation = createCore(surface!, display!, glyphs);
+        sync();
+      }).catch(() => { if (display) delete display.dataset.scene; });
+    }
+    motionPreference();
+    preference.addEventListener("change", motionPreference);
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented) return;
+      const source = event.target;
+      if (source instanceof HTMLElement && source.closest("input, textarea, select, [contenteditable]")) return;
+      const direction = ["ArrowLeft", "ArrowUp", "PageUp"].includes(event.key) ? -1
+        : ["ArrowRight", "ArrowDown", "PageDown"].includes(event.key) ? 1 : 0;
+      if (!direction) return;
+      event.preventDefault();
+      if (!event.repeat) change(direction);
+    };
+    document.addEventListener("keydown", keyboard);
+
+    let lastWheel = -Infinity;
+    let wheelDirection = 0;
+    let wheelDistance = 0;
+    let wheelConsumed = false;
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+      const axis = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (!axis) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? container.clientHeight : 1;
+      const delta = axis * unit;
+      const direction = Math.sign(delta);
+      const now = performance.now();
+      // Trackpad momentum stays in the same gesture. A reversal can redirect the live timeline.
+      if (now - lastWheel > 165 || direction !== wheelDirection) {
+        wheelDistance = 0;
+        wheelConsumed = false;
+      }
+      lastWheel = now;
+      wheelDirection = direction;
+      if (wheelConsumed) return;
+      wheelDistance += Math.abs(delta);
+      if (wheelDistance >= 42) {
+        wheelConsumed = true;
+        change(direction);
+      }
+    };
+    document.addEventListener("wheel", wheel, { passive: false });
+
+    const magnetic = gsap.matchMedia();
+    magnetic.add("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)", () => {
+      const listener = new AbortController();
+      for (const anchor of container.querySelectorAll<HTMLElement>("[data-magnetic]")) {
+        const inner = anchor.firstElementChild;
+        if (!inner) continue;
+        const options = { duration: .34, ease: "power3.out" };
+        const moveX = gsap.quickTo(inner, "x", options);
+        const moveY = gsap.quickTo(inner, "y", options);
+        anchor.addEventListener("pointermove", (event) => {
+          if (event.pointerType === "touch") return;
+          const bounds = anchor.getBoundingClientRect();
+          moveX((event.clientX - bounds.left - bounds.width / 2) * .15);
+          moveY((event.clientY - bounds.top - bounds.height / 2) * .2);
+        }, { signal: listener.signal });
+        const reset = () => { moveX(0); moveY(0); };
+        anchor.addEventListener("pointerleave", reset, { signal: listener.signal });
+        anchor.addEventListener("pointercancel", reset, { signal: listener.signal });
+      }
+      return () => listener.abort();
+    });
+    return () => {
+      generation++;
+      step.current = () => {};
+      playback?.kill();
+      timeline.kill();
+      simulation?.dispose();
+      preference.removeEventListener("change", motionPreference);
+      document.removeEventListener("keydown", keyboard);
+      document.removeEventListener("wheel", wheel);
+      magnetic.revert();
+    };
+  }, []);
+
+  function startSwipe(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== "touch" || !event.isPrimary || (event.target as HTMLElement).closest("button, a")) return;
+    touch.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function finishSwipe(event: PointerEvent<HTMLDivElement>) {
+    const start = touch.current;
+    touch.current = null;
+    if (!start || start.id !== event.pointerId) return;
+    const x = event.clientX - start.x;
+    const y = event.clientY - start.y;
+    const distance = Math.abs(y) > Math.abs(x) ? y : x;
+    if (Math.abs(distance) >= 45) step.current(distance < 0 ? 1 : -1);
+  }
+
+  return (
+    <div ref={root} className={styles.landing} role="region" aria-label="The cryptographic core" aria-describedby="conceptual-scene"
+      onPointerDown={startSwipe} onPointerUp={finishSwipe} onPointerCancel={() => { touch.current = null; }}>
+      <div ref={stage} className={styles.stage} data-core-stage="" data-beat="core" aria-hidden="true">
+        <canvas ref={canvas} />
+        {["0x7F", "A3", "⊕", "0B"].map((glyph) => <span key={glyph} className={styles.glyph} data-glyph="">{glyph}</span>)}
+      </div>
+      <div className={styles.story}>{children}</div>
+      <span id="conceptual-scene" className="sr-only">Conceptual cryptographic illustrations. Use the wheel, swipe, or press the arrow keys to change scenes.</span>
+      <span className="sr-only" role="status">{shots[active].title}</span>
+    </div>
+  );
+}

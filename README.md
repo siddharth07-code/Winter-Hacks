@@ -1,12 +1,17 @@
-# ECDAT
+# Qyphra
 
-Enterprise Cryptographic Discovery & Analysis Tool (SIH26164).
+**Discover. Assess. Evolve.**
 
-ECDAT scans source repositories, records cryptographic usage with file-and-line
-provenance, and produces machine-readable findings that will feed the CBOM,
-dependency graph, quantum-risk engine, migration planner, and sandbox verifier.
+Agentic cryptographic intelligence and post-quantum migration planning platform.
 
-## Current milestone
+Project reference SIH26164.
+
+The current release has a local CLI, HTTP API, and scanning workspace. Qyphra scans source repositories, records
+cryptographic usage with file-and-line provenance, and generates a CBOM, risk
+assessment, and migration dependency graph. AI agents and cloud deployment are
+planned for later phases.
+
+## Current capabilities
 
 - Python scanning through the standard-library AST
 - JavaScript, TypeScript, Java, and Go scanning through Tree-sitter
@@ -18,6 +23,8 @@ dependency graph, quantum-risk engine, migration planner, and sandbox verifier.
 - Offline X.509 discovery for PEM and DER files, with separate subject key and signature algorithms
 - Python and Node manifest discovery for crypto-relevant dependencies
 - CycloneDX 1.6 CBOM generation with native cryptographic assets and evidence
+- Deterministic risk assessment and operation-specific migration guidance
+- Static dependency graphs with migration ordering and structural impact analysis
 - Secure folder and ZIP repository ingestion with extraction limits and traversal protection
 - JSON CLI output and reproducible fixtures/tests
 
@@ -25,21 +32,38 @@ dependency graph, quantum-risk engine, migration planner, and sandbox verifier.
 
 ```bash
 uv sync --extra dev
-uv run ecdat scan tests/fixtures --pretty
-uv run ecdat scan path/to/repository.zip --pretty
-uv run ecdat cbom tests/fixtures --name demo-application --output cbom.json --pretty
+uv run qyphra scan tests/fixtures --pretty
+uv run qyphra scan path/to/repository.zip --pretty
+uv run qyphra cbom tests/fixtures --name demo-application --output cbom.json --pretty
+uv run qyphra assess tests/fixtures --output assessment.json --pretty
+uv run qyphra graph tests/fixtures --impact python_crypto.py --pretty
 uv run pytest
 ```
+
+See the [assessment policy](docs/assessment.md) for scoring rules, recommendation
+examples, and the typed Python entry points.
+The [graph guide](docs/graph.md) explains import resolution, impact queries, and exports.
+The [local API guide](docs/api.md) covers startup, ZIP uploads, and report retrieval.
+The [frontend guide](docs/frontend.md) covers the scanning workspace and browser tests.
+
+## Compatibility with ECDAT
+
+Qyphra is the new product name, and `qyphra` is the primary command. Existing
+`ecdat` commands and their options still work for `scan`, `cbom`, `assess`, and
+`graph`. The installed Python distribution and import namespace both remain
+`ecdat`. Reports keep their existing schemas, stable IDs, CBOM occurrence
+references, and `ecdat:` property names.
 
 ## Repository layout
 
 ```text
 src/ecdat/             scanner package and CLI
+frontend/              Next.js scanning workspace
 tests/fixtures/        reproducible vulnerable/safe crypto examples
 tests/                 unit and integration tests
 ```
 
-ECDAT performs static discovery. It never executes the
-repository being scanned. ZIP archives are extracted into an automatically
-cleaned temporary directory; traversal paths, symlinks, encrypted members,
-oversized members, excessive file counts, and excessive expanded sizes are rejected.
+Qyphra performs static discovery without executing the repository. It extracts
+ZIP archives into a temporary directory that it cleans up after use. It rejects
+traversal paths, symlinks, encrypted members, and archives that exceed file
+count or size limits.

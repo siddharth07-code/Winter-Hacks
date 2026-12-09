@@ -1,4 +1,4 @@
-"""ECDAT cryptographic discovery engine."""
+"""Qyphra's static cryptographic discovery engine."""
 
 from .cbom import generate_cbom
 from .models import CryptoFinding, ScanReport

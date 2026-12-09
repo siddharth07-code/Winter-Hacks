@@ -257,6 +257,38 @@ def scan_go(source: str, relative_file: str) -> list[CryptoFinding]:
     return _scan_tree_language(source, relative_file, ".go")
 
 
+def scan_source(source: str, relative_file: str, suffix: str) -> list[CryptoFinding]:
+    if suffix == ".py":
+        return scan_python(source, relative_file)
+    if suffix == ".java":
+        return scan_java(source, relative_file)
+    if suffix == ".go":
+        return scan_go(source, relative_file)
+    return scan_javascript(source, relative_file, suffix)
+
+
+def scan_certificates(
+    data: bytes, relative_file: str, suffix: str, *, include_key_sizes: bool = False
+) -> tuple[list[CryptoFinding], list[str]]:
+    certificates, errors = certificate_detections(data, suffix, include_key_sizes=include_key_sizes)
+    findings = []
+    for line, detected in certificates:
+        finding = _make_finding(
+            relative_file=relative_file,
+            line=line,
+            column=1,
+            language="x509",
+            library=detected.library,
+            operation=detected.operation,
+            algorithm=detected.algorithm,
+            evidence=detected.evidence or "",
+            metadata=detected.metadata,
+        )
+        if finding:
+            findings.append(finding)
+    return findings, errors
+
+
 def _iter_scan_files(root: Path) -> Iterator[Path]:
     candidates = [root] if root.is_file() else root.rglob("*")
     for path in candidates:
@@ -272,7 +304,7 @@ def _iter_scan_files(root: Path) -> Iterator[Path]:
         yield path
 
 
-def _scan_prepared_path(root: Path) -> ScanReport:
+def _scan_prepared_path(root: Path, *, include_certificate_key_sizes: bool) -> ScanReport:
     report = ScanReport.empty(root)
     base = root.parent if root.is_file() else root
     certificate_bytes_left = _CERTIFICATE_LIMITS.max_total_size
@@ -296,21 +328,10 @@ def _scan_prepared_path(root: Path) -> ScanReport:
                 certificate_bytes_left -= len(data)
                 if len(data) > limit:
                     raise OSError("certificate file exceeds remaining scan size limit")
-                certificates, errors = certificate_detections(data, suffix)
-                for line, detected in certificates:
-                    finding = _make_finding(
-                        relative_file=relative_file,
-                        line=line,
-                        column=1,
-                        language="x509",
-                        library=detected.library,
-                        operation=detected.operation,
-                        algorithm=detected.algorithm,
-                        evidence=detected.evidence or "",
-                        metadata=detected.metadata,
-                    )
-                    if finding:
-                        report.findings.append(finding)
+                certificates, errors = scan_certificates(
+                    data, relative_file, suffix, include_key_sizes=include_certificate_key_sizes
+                )
+                report.findings.extend(certificates)
                 report.errors.extend(f"{relative_file}: {error}" for error in errors)
                 if errors and not certificates:
                     report.skipped_files += 1
@@ -318,15 +339,7 @@ def _scan_prepared_path(root: Path) -> ScanReport:
                     report.scanned_files += 1
                 continue
             source = path.read_text(encoding="utf-8")
-            if suffix == ".py":
-                findings = scan_python(source, relative_file)
-            elif suffix == ".java":
-                findings = scan_java(source, relative_file)
-            elif suffix == ".go":
-                findings = scan_go(source, relative_file)
-            else:
-                findings = scan_javascript(source, relative_file, suffix)
-            report.findings.extend(findings)
+            report.findings.extend(scan_source(source, relative_file, suffix))
             report.scanned_files += 1
         except (OSError, RecursionError, SyntaxError, UnicodeError) as exc:
             report.errors.append(f"{relative_file}: {exc}")
@@ -335,9 +348,11 @@ def _scan_prepared_path(root: Path) -> ScanReport:
     return report
 
 
-def scan_path(target: str | Path) -> ScanReport:
+def scan_path(target: str | Path, *, include_certificate_key_sizes: bool = False) -> ScanReport:
     source = Path(target).expanduser().resolve()
     with prepare_repository(source) as repository:
-        report = _scan_prepared_path(repository.root)
+        report = _scan_prepared_path(
+            repository.root, include_certificate_key_sizes=include_certificate_key_sizes
+        )
     report.root = str(source)
     return report

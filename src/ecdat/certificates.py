@@ -5,7 +5,7 @@ import re
 from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import PublicKeyAlgorithmOID, SignatureAlgorithmOID
 
 from .discovery import Detection, curve_metadata
@@ -38,7 +38,9 @@ _SIGNATURE_NAMES.update(
 )
 
 
-def _certificate_detection(certificate: x509.Certificate, encoding: str) -> Detection:
+def _certificate_detection(
+    certificate: x509.Certificate, encoding: str, *, include_key_sizes: bool
+) -> Detection:
     key_oid = certificate.public_key_algorithm_oid
     signature_oid = certificate.signature_algorithm_oid
     metadata: dict[str, object] = {
@@ -57,18 +59,25 @@ def _certificate_detection(certificate: x509.Certificate, encoding: str) -> Dete
         signature_hash = None
     if signature_hash is not None:
         metadata["certificate_signature_hash"] = signature_hash.name
-    if key_oid == PublicKeyAlgorithmOID.EC_PUBLIC_KEY:
+    if key_oid == PublicKeyAlgorithmOID.EC_PUBLIC_KEY or (
+        include_key_sizes
+        and key_oid in {PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5, PublicKeyAlgorithmOID.RSASSA_PSS}
+    ):
         try:
             public_key = certificate.public_key()
         except (UnsupportedAlgorithm, ValueError):
             public_key = None
         if isinstance(public_key, ec.EllipticCurvePublicKey):
             metadata.update(curve_metadata(public_key.curve.name))
+        if include_key_sizes and isinstance(
+            public_key, (ec.EllipticCurvePublicKey, rsa.RSAPublicKey)
+        ):
+            metadata["subject_public_key_size_bits"] = public_key.key_size
     return Detection("x509", "X509", "certificate", metadata, f"X.509 {encoding} certificate")
 
 
 def certificate_detections(
-    data: bytes, suffix: str
+    data: bytes, suffix: str, *, include_key_sizes: bool = False
 ) -> tuple[list[tuple[int, Detection]], list[str]]:
     detections: list[tuple[int, Detection]] = []
     errors: list[str] = []
@@ -90,7 +99,12 @@ def certificate_detections(
         else:
             try:
                 cert = x509.load_pem_x509_certificate(data[start : marker.end()])
-                detections.append((start_line, _certificate_detection(cert, "PEM")))
+                detections.append(
+                    (
+                        start_line,
+                        _certificate_detection(cert, "PEM", include_key_sizes=include_key_sizes),
+                    )
+                )
             except (ValueError, UnsupportedAlgorithm):
                 errors.append(f"line {start_line}: malformed X.509 PEM certificate")
             start = None
@@ -106,6 +120,6 @@ def certificate_detections(
         return [], ["missing X.509 PEM certificate marker"]
     try:
         cert = x509.load_der_x509_certificate(data)
-        return [(1, _certificate_detection(cert, "DER"))], []
+        return [(1, _certificate_detection(cert, "DER", include_key_sizes=include_key_sizes))], []
     except (ValueError, UnsupportedAlgorithm):
         return [], ["malformed X.509 DER certificate"]
