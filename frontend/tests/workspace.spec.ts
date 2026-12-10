@@ -125,8 +125,9 @@ test("upload, visit each report, and download the backend CBOM", async ({ page }
   await expect(page.getByText("Alternatives · SHA-256, SHA3-256")).toBeVisible();
 
   await nav.getByRole("link", { name: "Dependency explorer" }).click();
+  await page.getByText("All source relationships", { exact: true }).click();
   await expect(page.getByRole("region", { name: "Dependency relationships" })).toContainText("imports");
-  await expect(page.getByRole("region", { name: "Dependency graph preview" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Dependency graph", exact: true })).toBeVisible();
   await assertViewport(page);
 
   await nav.getByRole("link", { name: "Migration plan" }).click();
@@ -137,7 +138,7 @@ test("upload, visit each report, and download the backend CBOM", async ({ page }
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download CBOM" }).click();
   expect((await downloading).suggestedFilename()).toMatch(/\.cbom\.json$/);
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Workspace" }).click();
+  await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: "Repository scans" }).click();
   await expect(page.getByRole("link", { name: new RegExp(new URL(overview).pathname.split("/").at(-1)!) })).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -159,6 +160,7 @@ test("partial reports, failed archives, and unknown scan IDs", async ({ page }) 
   await expect(page.getByText("Recreate the ZIP using standard compression.", { exact: false })).toBeVisible();
 
   await page.goto("/workspace");
+  await page.getByText("Open a scan by ID", { exact: true }).click();
   await page.getByRole("button", { name: "Open scan" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Enter the complete scan UUID." })).toBeVisible();
   await page.getByLabel("Scan ID").fill(randomUUID());

@@ -1,6 +1,5 @@
-import Link from "next/link";
-import { ArrowUpRight } from "lucide-react";
 import { Experience } from "@/components/landing/experience";
+import { OrbitalCta } from "@/components/landing/orbital-cta";
 import { CorePoster } from "@/components/landing/poster";
 import styles from "@/components/landing/landing.module.css";
 
@@ -25,11 +24,9 @@ export default function Landing() {
       <section className={`${styles.chapter} ${styles.hero}`} data-slide="core" aria-labelledby="landing-title">
         <CorePoster stage="core" />
         <div className={`shell ${styles.heroCenter}`} data-copy="">
-          <h1 id="landing-title" className={styles.title}>Qyphra</h1>
+          <h1 id="landing-title" className={styles.title}><span data-core-wordmark="">Qyphra</span></h1>
           <p className={styles.heroDescription}>Discover. Assess. Evolve.</p>
-          <Link data-magnetic="" className={styles.magnetic} href="/workspace/new">
-            <span className="button button-primary">Start a scan <ArrowUpRight size={17} aria-hidden="true" /></span>
-          </Link>
+          <OrbitalCta href="/workspace/new" label="Start a scan" />
         </div>
       </section>
 
@@ -50,9 +47,7 @@ export default function Landing() {
         <div className={`shell ${styles.exploreCopy}`} data-copy="">
           <h2 id="explore-title">Start with<br />your source.</h2>
           <p className={styles.chapterDescription}>Upload a repository ZIP to build your cryptographic inventory.</p>
-          <Link data-magnetic="" className={styles.magnetic} href="/workspace">
-            <span className="button button-primary">Open workspace <ArrowUpRight size={17} aria-hidden="true" /></span>
-          </Link>
+          <OrbitalCta href="/workspace" label="Open workspace" />
         </div>
       </section>
     </Experience>

@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useMutation } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Download } from "lucide-react";
+import { Download } from "lucide-react";
 import { api, ApiError, errorMessage, validScanId, type Job } from "@/lib/api";
 import { inProgress, useJob } from "@/lib/jobs";
 import { reportArtifacts, reportLabels, reportViews, type ReportView } from "@/lib/views";
+import { useReportArrival } from "./observatory/intake-visual";
 import { Reports } from "./reports";
 import { NewScanLink, Notice, Tag } from "./ui";
 
@@ -66,29 +67,18 @@ function JobNotice({ job }: { job: Job }) {
   );
 }
 
-function Overview({ job, base }: { job: Job; base: string }) {
+function Overview({ job }: { job: Job }) {
   const artifacts = job.available_results ?? [];
-  if (inProgress(job.state) || job.state === "failed") return null;
-  return (
-    <section className="report-index" aria-labelledby="report-index-heading">
-      <div className="section-heading"><h2 id="report-index-heading">Reports</h2></div>
-      <ul>
-        {reportViews.map((view) => {
-          const available = artifacts.includes(reportArtifacts[view]);
-          return (
-            <li key={view}>
-              {available ? <Link href={`${base}/${view}`} className="report-index-row">
-                <span><strong>{reportLabels[view]}</strong><small>{descriptions[view]}</small></span>
-                <ArrowRight size={18} aria-hidden="true" />
-              </Link> : <div className="report-index-row">
-                <span><strong>{reportLabels[view]}</strong><small>Unavailable for this scan.</small></span>
-              </div>}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
+  const available = !inProgress(job.state) && job.state !== "failed";
+  const section = useReportArrival(available);
+  if (!available) return null;
+  return <section className="report-index" ref={section} aria-labelledby="report-index-heading">
+    <div className="section-heading"><h2 id="report-index-heading">Report availability</h2></div>
+    <ul>{reportViews.map((view) => <li key={view} className="report-index-row">
+      <span><strong>{reportLabels[view]}</strong><small>{descriptions[view]}</small></span>
+      <span className="mono">{artifacts.includes(reportArtifacts[view]) ? "Available" : "Unavailable"}</span>
+    </li>)}</ul>
+  </section>;
 }
 
 export function Scan({ id, view }: { id: string; view: ReportView | "overview" }) {
@@ -101,8 +91,7 @@ export function Scan({ id, view }: { id: string; view: ReportView | "overview" }
   const artifacts = data?.available_results ?? [];
 
   return (
-    <div className="shell work-page">
-      <Link href="/workspace" className="back-link"><ArrowLeft size={16} aria-hidden="true" /> Workspace</Link>
+    <div className="shell work-page" data-report-view={view}>
       <header className="page-heading scan-heading">
         <div>
           <h1>{title}</h1>
@@ -127,9 +116,9 @@ export function Scan({ id, view }: { id: string; view: ReportView | "overview" }
               aria-current={view === report ? "page" : undefined}>{reportLabels[report]}</Link>)}
           </nav>
           <JobNotice job={data} />
-          {view === "overview" ? <Overview job={data} base={base} /> :
+          {view === "overview" ? <Overview job={data} /> :
             !inProgress(data.state) && (artifacts.includes(reportArtifacts[view]) ?
-              <Reports key={`${id}-${view}`} id={id} view={view} /> :
+              <Reports key={`${id}-${view}`} id={id} view={view} artifacts={artifacts} /> :
               data.state !== "failed" && <Notice title="Report unavailable">This scan did not generate the requested report. Check the scan diagnostics for details.</Notice>)}
         </>}
     </div>

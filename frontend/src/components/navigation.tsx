@@ -7,6 +7,8 @@ import { ArrowUpRight } from "lucide-react";
 export function SiteHeader() {
   const pathname = usePathname();
   const landing = pathname === "/";
+  if (pathname.startsWith("/workspace")) return null;
+
   return (
     <header className="site-header" data-core-header={landing ? "" : undefined}>
       <div className="shell header-inner">

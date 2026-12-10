@@ -6,7 +6,7 @@ export type ReportView = (typeof reportViews)[number];
 export const reportLabels: Record<ReportView, string> = {
   findings: "Findings",
   assessment: "Assessment",
-  dependencies: "Dependency explorer",
+  dependencies: "Dependency Explorer",
   migration: "Migration plan",
 };
 

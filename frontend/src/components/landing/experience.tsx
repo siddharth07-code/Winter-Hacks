@@ -30,6 +30,7 @@ export function Experience({ children }: { children: ReactNode }) {
     const panels = Array.from(container.querySelectorAll<HTMLElement>("[data-slide]"));
     const content = panels.map((panel) => panel.querySelector<HTMLElement>("[data-copy]")).filter((el) => el !== null);
     const glyphs = Array.from(display.querySelectorAll<HTMLElement>("[data-glyph]"));
+    const wordmark = container.querySelector<HTMLElement>("[data-core-wordmark]");
     const { truck, lift, dolly, roll } = shots[0];
     const camera = { beat: 0, truck, lift, dolly, roll, dive: 0 };
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -39,6 +40,8 @@ export function Experience({ children }: { children: ReactNode }) {
     let current = 0;
     let target = 0;
     let playback: gsap.core.Tween | undefined;
+    let entrance: gsap.core.Tween | undefined;
+    let titleIntroduced = false;
     let simulation: ReturnType<typeof import("./core-scene").createCore> = null;
     let generation = 0;
 
@@ -142,10 +145,16 @@ export function Experience({ children }: { children: ReactNode }) {
       const request = ++generation;
       if (preference.matches) {
         playback?.kill();
+        entrance?.kill();
+        titleIntroduced = true;
+        if (display) delete display.dataset.wordmark;
         timeline.time(target);
         playhead = target;
         velocity = 0;
-        simulation?.suspend(true);
+        if (simulation) {
+          simulation.state.titleIntro = 1;
+          simulation.suspend(true);
+        }
         return;
       }
       if (simulation) {
@@ -154,10 +163,29 @@ export function Experience({ children }: { children: ReactNode }) {
         return;
       }
       void import("./core-scene").then(({ createCore }) => {
-        if (generation !== request) return;
-        simulation = createCore(surface!, display!, glyphs);
+        if (generation !== request || !surface || !display) return;
+        simulation = createCore(surface, display, glyphs, wordmark, (fallbackVisible) => {
+          if (!simulation) return;
+          if (titleIntroduced || fallbackVisible || playhead > .02) {
+            simulation.state.titleIntro = 1;
+            titleIntroduced = true;
+            return;
+          }
+          titleIntroduced = true;
+          entrance = gsap.to(simulation.state, {
+            titleIntro: 1,
+            duration: 1.9,
+            ease: "sine.inOut",
+            onUpdate: () => simulation?.wake(),
+          });
+        });
+        if (!simulation) delete display.dataset.wordmark;
         sync();
-      }).catch(() => { if (display) delete display.dataset.scene; });
+      }).catch(() => {
+        if (!display) return;
+        delete display.dataset.scene;
+        delete display.dataset.wordmark;
+      });
     }
     motionPreference();
     preference.addEventListener("change", motionPreference);
@@ -230,6 +258,7 @@ export function Experience({ children }: { children: ReactNode }) {
       generation++;
       step.current = () => {};
       playback?.kill();
+      entrance?.kill();
       easePace.tween.kill();
       timeline.kill();
       simulation?.dispose();
@@ -259,7 +288,7 @@ export function Experience({ children }: { children: ReactNode }) {
   return (
     <div ref={root} className={styles.landing} role="region" aria-label="The cryptographic core" aria-describedby="conceptual-scene"
       onPointerDown={startSwipe} onPointerUp={finishSwipe} onPointerCancel={() => { touch.current = null; }}>
-      <div ref={stage} className={styles.stage} data-core-stage="" data-beat="core" aria-hidden="true">
+      <div ref={stage} className={styles.stage} data-core-stage="" data-beat="core" data-wordmark="pending" aria-hidden="true">
         <canvas ref={canvas} />
         {["0x7F", "A3", "⊕", "0B"].map((glyph) => <span key={glyph} className={styles.glyph} data-glyph="">{glyph}</span>)}
       </div>

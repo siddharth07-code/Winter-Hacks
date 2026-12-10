@@ -1,9 +1,10 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, LineSegments, PerspectiveCamera,
-  Points, Scene, ShaderMaterial, Vector2, WebGLRenderer,
+  AdditiveBlending, BufferAttribute, BufferGeometry, DataTexture, LineSegments, Mesh, PerspectiveCamera,
+  PlaneGeometry, Points, Scene, ShaderMaterial, Vector2, Vector4, WebGLRenderer, type Texture,
 } from "three";
 import { between, graph, latticeLinks, links, nodeRisk, tau, type Point } from "./core-geometry";
-import { fragmentShader, vertexShader } from "./core-shaders";
+import { fragmentShader, vertexShader, wordmarkFragment, wordmarkVertex } from "./core-shaders";
+import { createFragmentAtlas, sampleWordmark } from "./core-type";
 
 const desktopCount = 24_800;
 const mobileCount = 8_800;
@@ -71,7 +72,10 @@ function samples(count: number, lines: boolean): BufferGeometry {
   return geometry;
 }
 
-export function createCore(canvas: HTMLCanvasElement, stage: HTMLElement, glyphs: HTMLElement[]) {
+export function createCore(
+  canvas: HTMLCanvasElement, stage: HTMLElement, glyphs: HTMLElement[],
+  wordmark: HTMLElement | null, onWordmarkReady: (fallbackVisible: boolean) => void,
+) {
   const context = canvas.getContext("webgl2", { alpha: true, antialias: false, powerPreference: "low-power" });
   if (!context) return null;
 
@@ -81,20 +85,36 @@ export function createCore(canvas: HTMLCanvasElement, stage: HTMLElement, glyphs
   const camera = new PerspectiveCamera(37, 1, .1, 30);
   camera.position.set(0, -.11, 8.7);
 
-  const state = { stage: 0, truck: 0, lift: -.11, dolly: 8.7, roll: 0, dive: 0 };
+  const state = { stage: 0, truck: 0, lift: -.11, dolly: 8.7, roll: 0, dive: 0, titleIntro: 0 };
+  const atlas = createFragmentAtlas();
+  let wordMask: Texture = new DataTexture(new Uint8Array(4), 1, 1);
+  wordMask.needsUpdate = true;
   const uniforms = {
     uStage: { value: 0 }, uDive: { value: 0 }, uTime: { value: 0 }, uDpr: { value: 1 },
     uAspect: { value: 1 }, uPointer: { value: new Vector2(0, 0) }, uForce: { value: 0 },
+    uTitleIntro: { value: 0 }, uHasWord: { value: 0 }, uAtlas: { value: atlas },
+    uWordMask: { value: wordMask }, uWordRect: { value: new Vector4(0, 0, 1, 1) },
+    uResolution: { value: new Vector2(1, 1) },
   };
   const geometry = samples(coarse.matches ? mobileCount : desktopCount, false);
+  const wordPositions = new Float32Array(geometry.getAttribute("position").count * 3);
+  const wordAttribute = new BufferAttribute(wordPositions, 3);
+  geometry.setAttribute("aWord", wordAttribute);
   const wire = samples(latticeLinks.length * 2, true);
   const options = { uniforms, vertexShader, fragmentShader, transparent: true, blending: AdditiveBlending, depthWrite: false };
   const dotsMaterial = new ShaderMaterial(options);
   const wireMaterial = new ShaderMaterial({ ...options, defines: { QY_LINES: 1 } });
+  const titleGeometry = new PlaneGeometry(1, 1);
+  const titleMaterial = new ShaderMaterial({ uniforms, transparent: true, depthTest: false, depthWrite: false,
+    vertexShader: wordmarkVertex, fragmentShader: wordmarkFragment });
+  const title = new Mesh(titleGeometry, titleMaterial);
   const dots = new Points(geometry, dotsMaterial);
   const edges = new LineSegments(wire, wireMaterial);
-  dots.frustumCulled = edges.frustumCulled = false;
-  scene.add(edges, dots);
+  dots.frustumCulled = edges.frustumCulled = title.frustumCulled = false;
+  title.visible = false;
+  title.renderOrder = 1;
+  dots.renderOrder = 2;
+  scene.add(edges, title, dots);
 
   const target = new Vector2();
   const trails = glyphs.map(() => new Vector2());
@@ -115,6 +135,36 @@ export function createCore(canvas: HTMLCanvasElement, stage: HTMLElement, glyphs
   let degraded = false;
   let ready = false;
   let showingTrail = false;
+  let disposed = false;
+  let fontsReady = false;
+  let wordLayout = "";
+
+  function updateWordmark() {
+    if (!fontsReady || !width || !height || !wordmark || disposed) return;
+    const dimensions = `${width}/${height}`;
+    if (dimensions === wordLayout) return;
+    try {
+      const sample = sampleWordmark(wordmark, stage.getBoundingClientRect(), wordPositions, geometry.getAttribute("aMeta").array);
+      if (!sample) {
+        uniforms.uHasWord.value = 0;
+        wordLayout = "";
+        delete stage.dataset.wordmark;
+        return;
+      }
+      wordMask.dispose();
+      wordMask = sample.map;
+      uniforms.uWordMask.value = wordMask;
+      uniforms.uWordRect.value.copy(sample.rect);
+      uniforms.uHasWord.value = 1;
+      wordAttribute.needsUpdate = true;
+      wordLayout = dimensions;
+      wake();
+    } catch {
+      uniforms.uHasWord.value = 0;
+      wordLayout = "";
+      delete stage.dataset.wordmark;
+    }
+  }
 
   function resize() {
     width = stage.clientWidth;
@@ -129,12 +179,14 @@ export function createCore(canvas: HTMLCanvasElement, stage: HTMLElement, glyphs
     geometry.setDrawRange(0, count);
     renderer.setPixelRatio(dpr);
     renderer.setSize(width, height, false);
+    renderer.getDrawingBufferSize(uniforms.uResolution.value);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     scene.scale.setScalar(Math.min(1.09, camera.aspect * 1.05));
     uniforms.uAspect.value = camera.aspect;
     uniforms.uDpr.value = dpr;
     stage.dataset.particles = String(count);
+    updateWordmark();
     requestFrame();
   }
 
@@ -184,9 +236,11 @@ export function createCore(canvas: HTMLCanvasElement, stage: HTMLElement, glyphs
     uniforms.uTime.value = time;
     uniforms.uStage.value = state.stage;
     uniforms.uDive.value = state.dive;
+    uniforms.uTitleIntro.value = state.titleIntro;
     camera.position.set(state.truck * Math.min(1, camera.aspect ** 2), state.lift, state.dolly);
     camera.rotation.z = state.roll;
     edges.visible = state.stage > .43 && state.stage < 3.99;
+    title.visible = uniforms.uHasWord.value === 1 && state.titleIntro > .68 && state.stage < .28;
 
     if (!coarse.matches && (force > 0 || showingTrail)) {
       showingTrail = force > 0;
@@ -204,6 +258,12 @@ export function createCore(canvas: HTMLCanvasElement, stage: HTMLElement, glyphs
     if (!ready && !lost) {
       ready = true;
       stage.dataset.scene = "webgl";
+    }
+    if (!lost && uniforms.uHasWord.value && stage.dataset.wordmark !== "particles") {
+      const heading = wordmark?.parentElement;
+      const fallbackVisible = !heading || Number.parseFloat(getComputedStyle(heading).opacity) > .32;
+      stage.dataset.wordmark = "particles";
+      onWordmarkReady(fallbackVisible);
     }
     requestFrame();
   }
@@ -249,6 +309,7 @@ export function createCore(canvas: HTMLCanvasElement, stage: HTMLElement, glyphs
     lost = true;
     ready = false;
     delete stage.dataset.scene;
+    delete stage.dataset.wordmark;
   };
   const contextRestore = () => {
     lost = false;
@@ -259,6 +320,10 @@ export function createCore(canvas: HTMLCanvasElement, stage: HTMLElement, glyphs
 
   observe.observe(stage);
   size.observe(stage);
+  void document.fonts.ready.then(() => {
+    fontsReady = true;
+    updateWordmark();
+  });
   document.addEventListener("visibilitychange", visibility);
   document.addEventListener("pointermove", move, { passive: true });
   document.addEventListener("pointerdown", move, { passive: true });
@@ -278,10 +343,12 @@ export function createCore(canvas: HTMLCanvasElement, stage: HTMLElement, glyphs
         targetForce = force = 0;
         ready = false;
         delete stage.dataset.scene;
+        delete stage.dataset.wordmark;
         glyphs.forEach((glyph) => { glyph.style.opacity = "0"; });
       } else wake();
     },
     dispose() {
+      disposed = true;
       stop();
       window.clearTimeout(touchTimer);
       observe.disconnect();
@@ -296,12 +363,17 @@ export function createCore(canvas: HTMLCanvasElement, stage: HTMLElement, glyphs
       glyphs.forEach((glyph) => { glyph.style.opacity = "0"; });
       geometry.dispose();
       wire.dispose();
+      titleGeometry.dispose();
       dotsMaterial.dispose();
       wireMaterial.dispose();
+      titleMaterial.dispose();
+      wordMask.dispose();
+      atlas.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       delete stage.dataset.scene;
       delete stage.dataset.particles;
+      delete stage.dataset.wordmark;
     },
   };
 }

@@ -6,6 +6,9 @@ declare global {
     coreMorph: number[];
     coreDive: number[];
     coreArrival: number;
+    coreTitle: number[];
+    coreGravity: number;
+    coreInkFrames: number;
   }
 }
 
@@ -19,9 +22,12 @@ async function instrument(page: Page) {
     window.coreMorph = [];
     window.coreDive = [];
     window.coreArrival = 0;
+    window.coreTitle = [];
+    window.coreGravity = 0;
+    window.coreInkFrames = 0;
     const names = new WeakMap<WebGLUniformLocation, string>();
     const gl = WebGL2RenderingContext.prototype;
-    const { drawArrays, uniform1f, getUniformLocation } = gl;
+    const { drawArrays, drawElements, uniform1f, getUniformLocation } = gl;
     gl.getUniformLocation = function (program, name) {
       const location = getUniformLocation.call(this, program, name);
       if (location) names.set(location, name);
@@ -33,7 +39,13 @@ async function instrument(page: Page) {
         if (!window.coreArrival && Math.abs(value - 1) < .00002) window.coreArrival = performance.now();
       }
       if (location && names.get(location) === "uDive") window.coreDive.push(value);
+      if (location && names.get(location) === "uTitleIntro") window.coreTitle.push(value);
+      if (location && names.get(location) === "uForce") window.coreGravity = value;
       return uniform1f.call(this, location, value);
+    };
+    gl.drawElements = function (mode, count, type, offset) {
+      if (mode === this.TRIANGLES && count === 6) window.coreInkFrames++;
+      return drawElements.call(this, mode, count, type, offset);
     };
     gl.drawArrays = function (mode, first, count) {
       if (mode === this.POINTS) window.coreFrames++;
@@ -85,7 +97,12 @@ test.describe("cinematic sequence", () => {
     const stage = page.locator(stageSelector);
     const canvas = stage.locator("canvas");
     await expect(stage).toHaveAttribute("data-scene", "webgl");
+    await expect(stage).toHaveAttribute("data-wordmark", "particles");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Qyphra");
+    await expect.poll(() => page.evaluate(() => window.coreTitle.at(-1))).toBeCloseTo(1, 3);
+    expect(await page.evaluate(() => window.coreTitle.some((value) => value > .12 && value < .8))).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.coreInkFrames)).toBeGreaterThan(2);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("opacity", "0");
     await expect(page.getByRole("button", { name: /previous scene|next scene/i })).toHaveCount(0);
     await expect(page.getByText("Discover. Assess. Evolve.", { exact: true }).first()).toBeVisible();
     const original = await canvas.elementHandle();
@@ -101,6 +118,10 @@ test.describe("cinematic sequence", () => {
       await skip.blur();
       await page.mouse.move(330, 235);
       await expect.poll(() => page.locator("[data-glyph]").first().evaluate((node) => Number(getComputedStyle(node).opacity))).toBeGreaterThan(.18);
+      await expect.poll(() => page.evaluate(() => window.coreGravity)).toBeGreaterThan(.7);
+      await page.evaluate(() => document.documentElement.dispatchEvent(new PointerEvent("pointerleave")));
+      await expect.poll(() => page.evaluate(() => window.coreGravity)).toBeLessThan(.03);
+      await page.mouse.move(351, 242);
     } else {
       await advance(page, true);
       await waitForShot(page, 1);
@@ -130,6 +151,8 @@ test.describe("cinematic sequence", () => {
       });
     });
     await waitForShot(page, 0);
+    await expect(stage).toHaveAttribute("data-wordmark", "particles");
+    expect(await page.evaluate(() => window.coreTitle.at(-1))).toBeCloseTo(1, 3);
     const reversal = await page.evaluate((index) => window.coreMorph.slice(index), interruption.index);
     expect(reversal.length).toBeGreaterThan(3);
     expect(Math.abs(reversal[0] - interruption.value)).toBeLessThan(.23);
@@ -203,9 +226,19 @@ test("records the five scenes for visual review", async ({ page, isMobile }, tes
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await instrument(page);
   await page.goto("/");
-  await expect(page.locator(stageSelector)).toHaveAttribute("data-scene", "webgl");
+  const stage = page.locator(stageSelector);
+  await expect(stage).toHaveAttribute("data-wordmark", "particles");
+  await expect.poll(() => page.evaluate(() => window.coreTitle.at(-1))).toBeGreaterThan(.53);
+  await page.screenshot({ path: testInfo.outputPath("assembly.png") });
+  await expect.poll(() => page.evaluate(() => window.coreTitle.at(-1))).toBeCloseTo(1, 3);
   for (let shot = 0; shot < chapters.length; shot++) {
-    if (shot) await advance(page, isMobile);
+    if (shot) {
+      await advance(page, isMobile);
+      if (shot === 1) {
+        await expect.poll(() => page.evaluate(() => window.coreMorph.at(-1))).toBeGreaterThan(.24);
+        await page.screenshot({ path: testInfo.outputPath("infall.png") });
+      }
+    }
     await waitForShot(page, shot);
     await sampleFrames(page, 430);
     await page.screenshot({ path: testInfo.outputPath(`${chapters[shot]}.png`) });
@@ -231,6 +264,8 @@ test("reduced motion uses static artwork and retains the selected scene when tog
   await page.goto("/");
   const stage = page.locator(stageSelector);
   await expect(stage.locator("canvas")).toBeHidden();
+  await expect(stage).not.toHaveAttribute("data-wordmark", "particles");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("opacity", "1");
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("heading", { name: "Map your cryptography." })).toBeVisible();
   await expect(page.locator("[data-poster='discover']")).toBeVisible();

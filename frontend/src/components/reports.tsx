@@ -9,9 +9,9 @@ import type { ReportView } from "@/lib/views";
 import { Notice, StatLine, Tag } from "./ui";
 
 const RiskChart = dynamic(() => import("./risk-chart").then((module) => module.RiskChart), { ssr: false });
-const GraphPreview = dynamic(() => import("./graph-preview").then((module) => module.GraphPreview), {
+const DependencyUniverse = dynamic(() => import("./observatory/dependency-universe").then((module) => module.DependencyUniverse), {
   ssr: false,
-  loading: () => <p role="status" className="loading-state">Loading graph preview…</p>,
+  loading: () => <p role="status" className="loading-state">Loading dependency explorer…</p>,
 });
 const PAGE_SIZE = 15;
 
@@ -72,7 +72,9 @@ function FindingReport({ data }: { data: Findings }) {
               <tbody>{visible.map((item) => <tr key={item.finding_id}>
                 <td><strong>{item.algorithm}</strong><small className="mono">{item.finding_id}</small></td>
                 <td>{item.operation.replaceAll("_", " ")}<small>{item.library}</small></td>
-                <td className="mono path-cell">{item.file}:{item.line}:{item.column}</td>
+                <td className="path-cell"><span className="mono">{item.file}:{item.line}:{item.column}</span>
+                  {item.evidence && <details className="finding-evidence"><summary>Source evidence</summary><pre>{item.evidence}</pre></details>}
+                </td>
                 <td><Tag label={item.risk} /></td>
               </tr>)}</tbody>
             </table>
@@ -134,19 +136,18 @@ function AssessmentReport({ data }: { data: Assessment }) {
   );
 }
 
-function DependencyReport({ data }: { data: Graph }) {
+function DependencyReport({ data, assessment, findings, id }: { data: Graph; assessment?: Assessment; findings?: Findings; id: string }) {
   const [page, setPage] = useState(0);
   const names = new Map(data.nodes.map((node) => [node.id, node.data.label]));
   const edges = data.edges.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   return (
     <section aria-label="Dependency report">
-      <StatLine values={[["Nodes", data.nodes.length], ["Relationships", data.edges.length], ["Cyclic components", data.strongly_connected_components.filter((item) => item.cyclic).length]]} />
-      <p className="report-note">Relationships are static. Runtime impact is unknown.</p>
-      <ReportDiagnostics errors={data.errors} />
-      {data.nodes.length > 0 ? <GraphPreview graph={data} /> :
+      {data.nodes.length > 0 ? <DependencyUniverse graph={data} assessment={assessment} findings={findings} id={id} /> :
         <Notice title="No graph nodes">The analyzed archive did not produce a dependency graph.</Notice>}
-      {edges.length > 0 && <>
-        <div className="section-heading"><h2>Relationships</h2></div>
+      <StatLine values={[["Nodes", data.nodes.length], ["Relationships", data.edges.length], ["Cyclic components", data.strongly_connected_components.filter((item) => item.cyclic).length]]} />
+      <ReportDiagnostics errors={data.errors} />
+      {edges.length > 0 && <details className="atlas-source-table">
+        <summary>All source relationships</summary>
         <div className="table-wrap" role="region" aria-label="Dependency relationships" tabIndex={0}>
           <table><thead><tr><th>From</th><th>To</th><th>Relationship</th><th>Evidence</th></tr></thead>
             <tbody>{edges.map((item) => <tr key={item.id}>
@@ -158,7 +159,7 @@ function DependencyReport({ data }: { data: Graph }) {
           </table>
         </div>
         <Pagination count={data.edges.length} page={page} setPage={setPage} />
-      </>}
+      </details>}
     </section>
   );
 }
@@ -203,13 +204,22 @@ function AssessmentView({ id }: { id: string }) {
   return <LoadingReport query={query}>{(data) => <AssessmentReport data={data} />}</LoadingReport>;
 }
 
-function GraphView({ id, migration }: { id: string; migration: boolean }) {
+function GraphView({ id, migration, artifacts }: { id: string; migration: boolean; artifacts: readonly string[] }) {
   const query = useQuery({ queryKey: ["report", id, "graph"], queryFn: ({ signal }) => api.graph(id, signal) });
-  return <LoadingReport query={query}>{(data) => migration ? <MigrationReport data={data} /> : <DependencyReport data={data} />}</LoadingReport>;
+  const assessment = useQuery({
+    queryKey: ["report", id, "assessment"], queryFn: ({ signal }) => api.assessment(id, signal),
+    enabled: !migration && artifacts.includes("assessment"),
+  });
+  const findings = useQuery({
+    queryKey: ["report", id, "findings"], queryFn: ({ signal }) => api.findings(id, signal),
+    enabled: !migration && artifacts.includes("findings"),
+  });
+  return <LoadingReport query={query}>{(data) => migration ? <MigrationReport data={data} />
+    : <DependencyReport data={data} assessment={assessment.data} findings={findings.data} id={id} />}</LoadingReport>;
 }
 
-export function Reports({ id, view }: { id: string; view: ReportView }) {
+export function Reports({ id, view, artifacts }: { id: string; view: ReportView; artifacts: readonly string[] }) {
   if (view === "findings") return <FindingsView id={id} />;
   if (view === "assessment") return <AssessmentView id={id} />;
-  return <GraphView id={id} migration={view === "migration"} />;
+  return <GraphView id={id} migration={view === "migration"} artifacts={artifacts} />;
 }
