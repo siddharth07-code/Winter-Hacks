@@ -77,7 +77,7 @@ test("orbital CTA responds to input and keeps both workspace destinations", asyn
   await expect(gradient).toHaveAttribute("x2", "136");
   await expect(action).toHaveCSS("--metal-light-x", "31%");
   expect(await speed(gradient)).toBe(0);
-  await page.screenshot({ clip, path: testInfo.outputPath("polished-cta.png") });
+  if (process.env.QYPHRA_RECORD === "1") await page.screenshot({ clip, path: testInfo.outputPath("polished-cta.png") });
   if (isMobile) await action.tap();
   else {
     await page.keyboard.press("Tab");

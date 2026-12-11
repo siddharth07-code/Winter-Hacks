@@ -6,19 +6,20 @@ import { mkdirSync, rmSync } from "node:fs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
-function zip(partial = false): Buffer {
+function zip(mode: "complete" | "partial" | "non-crypto" = "complete"): Buffer {
   return execFileSync("uv", ["run", "--locked", "python", "-c", `
 import io, sys, zipfile
 stream = io.BytesIO()
 with zipfile.ZipFile(stream, "w") as archive:
-    archive.writestr("core.py", "import hashlib\\nhashlib.md5(b'fixture')\\nhashlib.sha256(b'fixture')\\n")
-    archive.writestr("consumer.py", "import core\\n")
     archive.writestr("unrelated.tsx", "export const App = () => <div />;")
+    if sys.argv[1] != "non-crypto":
+        archive.writestr("core.py", "import hashlib\\nhashlib.md5(b'fixture')\\nhashlib.sha256(b'fixture')\\n")
+        archive.writestr("consumer.py", "import core\\n")
     if sys.argv[1] == "partial":
         archive.writestr("broken.py", "import @")
         archive.writestr("package.json", '{"dependencies":null}')
 sys.stdout.buffer.write(stream.getvalue())
-`, partial ? "partial" : "complete"], { cwd: root });
+`, mode], { cwd: root });
 }
 
 async function submit(page: Page, data: Buffer) {
@@ -211,7 +212,7 @@ sys.stdout.buffer.write(stream.getvalue())
 
 test("partial reports, failed archives, and unknown scan IDs", async ({ page }) => {
   await page.goto("/workspace/new");
-  await submit(page, zip(true));
+  await submit(page, zip("partial"));
   await expect(page.getByRole("heading", { name: "Partial results" })).toBeVisible();
   await expect(page.getByText("This result could not be generated.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Download CBOM" })).toHaveCount(0);
@@ -232,4 +233,28 @@ test("partial reports, failed archives, and unknown scan IDs", async ({ page }) 
   await page.getByLabel("Scan ID").fill(randomUUID());
   await page.getByRole("button", { name: "Open scan" }).click();
   await expect(page.getByRole("heading", { name: "Scan expired or unavailable" })).toBeVisible();
+});
+
+test("keeps report data scoped to the active scan and renders non-crypto empty states", async ({ page }) => {
+  await page.goto("/workspace/new");
+  await submit(page, zip());
+  await expect(page.getByRole("status").getByText(/^completed$/i)).toBeVisible();
+  const routes = page.getByRole("navigation", { name: "Scan reports" });
+  await routes.getByRole("link", { name: "Findings" }).click();
+  await expect(page.getByRole("cell").getByText("MD5", { exact: true })).toBeVisible();
+  const original = page.url();
+
+  await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: "New scan" }).click();
+  await submit(page, zip("non-crypto"));
+  await expect(page.getByRole("status").getByText(/^completed$/i)).toBeVisible();
+  await routes.getByRole("link", { name: "Findings" }).click();
+  await expect(page).not.toHaveURL(original);
+  await expect(page.getByRole("heading", { name: "No cryptographic findings" })).toBeVisible();
+  await expect(page.getByRole("cell").getByText("MD5", { exact: true })).toHaveCount(0);
+  await routes.getByRole("link", { name: "Assessment" }).click();
+  await expect(page.getByRole("heading", { name: "No assessments" })).toBeVisible();
+  await routes.getByRole("link", { name: "Migration plan" }).click();
+  await expect(page.getByRole("heading", { name: "No migration candidates" })).toBeVisible();
+  await expect(page.getByText(/Complete structural ordering \(1 component/)).toBeVisible();
+  await assertViewport(page);
 });

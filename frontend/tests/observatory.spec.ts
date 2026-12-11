@@ -222,6 +222,29 @@ test("bounds a large repository map and searches assets beyond the current modul
 
 test("shares selection, direction and source evidence across the genuine 3D and 2D maps", async ({ page, isMobile }, info) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    const gl = WebGL2RenderingContext.prototype;
+    const { getUniformLocation, uniformMatrix4fv, drawArrays } = gl;
+    const modelViewLocations = new WeakSet<WebGLUniformLocation>();
+    gl.getUniformLocation = function (program, name) {
+      const location = getUniformLocation.call(this, program, name);
+      if (location && name === "modelViewMatrix") modelViewLocations.add(location);
+      return location;
+    };
+    gl.uniformMatrix4fv = function (location, transpose, data, offset, length) {
+      if (location && modelViewLocations.has(location)
+        && this.canvas instanceof HTMLCanvasElement && "atlasSpaceCanvas" in this.canvas.dataset) {
+        this.canvas.dataset.testPose = Array.from(data).join(",");
+      }
+      uniformMatrix4fv.call(this, location, transpose, data, offset, length);
+    };
+    gl.drawArrays = function (mode, first, count) {
+      if (this.canvas instanceof HTMLCanvasElement && "atlasSpaceCanvas" in this.canvas.dataset) {
+        this.canvas.dataset.testFrames = String(Number(this.canvas.dataset.testFrames ?? 0) + 1);
+      }
+      drawArrays.call(this, mode, first, count);
+    };
+  });
   const response = page.waitForResponse((result) => /\/api\/v1\/scans\/[a-f\d-]+\/graph$/.test(result.url()) && result.ok());
   const atlas = await upload(page);
   const report = await page.request.get((await response).url());
@@ -238,31 +261,34 @@ test("shares selection, direction and source evidence across the genuine 3D and 
   await expect(atlas.locator(".atlas-footer").getByRole("status")).toContainText(`${projected.nodes.length} individual nodes`);
   await expect(space).toHaveAttribute("data-spatial-routes", String(projected.edges.length));
   await expect(atlas.getByRole("combobox", { name: "Filter by node type" }).getByRole("option", { name: "Risk assessment" })).toHaveCount(0);
-  if (process.env.QYPHRA_ATLAS_RECORD === "1") {
-    await canvas.scrollIntoViewIfNeeded();
-    await canvas.evaluate(() => new Promise<void>((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-    }));
-    const initial = await canvas.screenshot();
-    expect((await canvas.screenshot()).equals(initial)).toBe(true);
-    await page.screenshot({ path: info.outputPath("spatial-repository.png") });
-    if (!isMobile) {
-      const bounds = (await canvas.boundingBox())!;
-      await page.mouse.move(bounds.x + bounds.width * .52, bounds.y + bounds.height * .47);
-      await page.mouse.down();
-      await page.mouse.move(bounds.x + bounds.width * .65, bounds.y + bounds.height * .56, { steps: 12 });
-      await page.mouse.up();
-      const orbited = await canvas.screenshot();
-      expect(orbited.equals(initial)).toBe(false);
-      await page.mouse.wheel(0, -190);
-      const zoomed = await canvas.screenshot();
-      expect(zoomed.equals(orbited)).toBe(false);
-      await page.mouse.down({ button: "right" });
-      await page.mouse.move(bounds.x + bounds.width * .59, bounds.y + bounds.height * .52, { steps: 7 });
-      await page.mouse.up({ button: "right" });
-      expect((await canvas.screenshot()).equals(zoomed)).toBe(false);
-      await atlas.getByRole("button", { name: "Fit 3D map" }).click();
-    }
+  const pose = () => canvas.getAttribute("data-test-pose");
+  const frameCount = () => canvas.getAttribute("data-test-frames");
+  const nextFrames = () => canvas.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
+  await canvas.scrollIntoViewIfNeeded();
+  await expect.poll(frameCount).toMatch(/^[1-9]\d*$/);
+  const initialPose = await pose();
+  const initialFrames = await frameCount();
+  await nextFrames();
+  expect(await frameCount()).toBe(initialFrames);
+  if (process.env.QYPHRA_ATLAS_RECORD === "1") await page.screenshot({ path: info.outputPath("spatial-repository.png") });
+  if (!isMobile) {
+    const bounds = (await canvas.boundingBox())!;
+    await page.mouse.move(bounds.x + bounds.width * .52, bounds.y + bounds.height * .47);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + bounds.width * .65, bounds.y + bounds.height * .56, { steps: 12 });
+    await page.mouse.up();
+    await expect.poll(pose).not.toBe(initialPose);
+    const orbited = await pose();
+    await page.mouse.wheel(0, -190);
+    await expect.poll(pose).not.toBe(orbited);
+    const zoomed = await pose();
+    await page.mouse.down({ button: "right" });
+    await page.mouse.move(bounds.x + bounds.width * .59, bounds.y + bounds.height * .52, { steps: 7 });
+    await page.mouse.up({ button: "right" });
+    await expect.poll(pose).not.toBe(zoomed);
+    await atlas.getByRole("button", { name: "Fit 3D map" }).click();
   }
 
   await atlas.getByRole("searchbox").fill("md5");
@@ -290,6 +316,9 @@ test("shares selection, direction and source evidence across the genuine 3D and 
 
   await atlas.getByRole("button", { name: "2D map view" }).click();
   await expect(canvas).toBeHidden();
+  const hiddenFrames = await frameCount();
+  await nextFrames();
+  expect(await frameCount()).toBe(hiddenFrames);
   await expect(direction).toHaveValue("incoming");
   await expect(filter).toHaveValue("operation");
   await expect(atlas.getByRole("button", { name: "Restore context" })).toHaveAttribute("aria-pressed", "true");

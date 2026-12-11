@@ -14,7 +14,8 @@ declare global {
 
 const stageSelector = "[data-core-stage]";
 const chapters = ["core", "discover", "assess", "evolve", "explore"];
-test.use({ video: process.env.QYPHRA_RECORD === "1" ? "on" : "off" });
+const record = process.env.QYPHRA_RECORD === "1";
+test.use({ video: record ? "on" : "off" });
 
 async function instrument(page: Page) {
   await page.addInitScript(() => {
@@ -132,7 +133,7 @@ test.describe("cinematic sequence", () => {
     const activeFrames = await sampleFrames(page, 500);
     expect(activeFrames).toBeGreaterThan(0);
     expect(activeFrames).toBeLessThanOrEqual(isMobile ? 18 : 35);
-    await page.screenshot({ path: testInfo.outputPath("hero.png") });
+    if (record) await page.screenshot({ path: testInfo.outputPath("hero.png") });
 
     const interruption = await page.evaluate(async () => {
       for (let i = 0; i < 14; i++) document.dispatchEvent(new WheelEvent("wheel", { deltaY: 12, cancelable: true }));
@@ -184,7 +185,7 @@ test.describe("cinematic sequence", () => {
       }
       await expect(page.locator(`[data-slide="${chapters[shot]}"]`)).toHaveCSS("opacity", "1");
       expect(await canvas.evaluate((node, old) => node === old, original)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`${chapters[shot]}.png`) });
+      if (record) await page.screenshot({ path: testInfo.outputPath(`${chapters[shot]}.png`) });
       await expect(page).toHaveURL(/\/$/);
     }
     const peakDive = await page.evaluate(() => Math.max(...window.coreDive));
@@ -221,27 +222,26 @@ test.describe("cinematic sequence", () => {
   });
 });
 
-test("records the five scenes for visual review", async ({ page, isMobile }, testInfo) => {
-  test.skip(process.env.QYPHRA_RECORD !== "1", "Set QYPHRA_RECORD=1 to capture the review sequence.");
+test("visits all five scenes in sequence", async ({ page, isMobile }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await instrument(page);
   await page.goto("/");
   const stage = page.locator(stageSelector);
   await expect(stage).toHaveAttribute("data-wordmark", "particles");
   await expect.poll(() => page.evaluate(() => window.coreTitle.at(-1))).toBeGreaterThan(.53);
-  await page.screenshot({ path: testInfo.outputPath("assembly.png") });
+  if (record) await page.screenshot({ path: testInfo.outputPath("assembly.png") });
   await expect.poll(() => page.evaluate(() => window.coreTitle.at(-1))).toBeCloseTo(1, 3);
   for (let shot = 0; shot < chapters.length; shot++) {
     if (shot) {
       await advance(page, isMobile);
       if (shot === 1) {
         await expect.poll(() => page.evaluate(() => window.coreMorph.at(-1))).toBeGreaterThan(.24);
-        await page.screenshot({ path: testInfo.outputPath("infall.png") });
+        if (record) await page.screenshot({ path: testInfo.outputPath("infall.png") });
       }
     }
     await waitForShot(page, shot);
     await sampleFrames(page, 430);
-    await page.screenshot({ path: testInfo.outputPath(`${chapters[shot]}.png`) });
+    if (record) await page.screenshot({ path: testInfo.outputPath(`${chapters[shot]}.png`) });
   }
   await expect(page.getByRole("link", { name: "Open workspace" })).toBeVisible();
 });
@@ -269,7 +269,7 @@ test("reduced motion uses static artwork and retains the selected scene when tog
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("heading", { name: "Map your cryptography." })).toBeVisible();
   await expect(page.locator("[data-poster='discover']")).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("static-discover.png") });
+  if (record) await page.screenshot({ path: testInfo.outputPath("static-discover.png") });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await expect(stage).toHaveAttribute("data-scene", "webgl");
   await expect(stage).toHaveAttribute("data-beat", "discover");
