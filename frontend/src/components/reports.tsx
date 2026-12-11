@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api, ApiError, errorMessage, type Assessment, type Findings, type Graph } from "@/lib/api";
 import type { ReportView } from "@/lib/views";
+import { assessmentTitle, CertificateParameters } from "./certificate-assessment";
 import { Notice, StatLine, Tag } from "./ui";
 
 const RiskChart = dynamic(() => import("./risk-chart").then((module) => module.RiskChart), { ssr: false });
@@ -104,11 +105,12 @@ function AssessmentReport({ data }: { data: Assessment }) {
           <li key={`${item.evidence.finding_id}/${item.role}`}>
             <details>
               <summary>
-                <span className="detail-title"><strong>{item.algorithm} · {item.operation.replaceAll("_", " ")}</strong>
+                <span className="detail-title"><strong>{assessmentTitle(item)}</strong>
                   <small className="mono">{item.evidence.file}:{item.evidence.line} · {item.evidence.finding_id}</small></span>
                 <span className="detail-score"><Tag label={item.priority.level} /> <span className="mono">{item.priority.score}/100</span></span>
               </summary>
               <div className="detail-body">
+                <CertificateParameters role={item.role} configuration={item.configuration} />
                 <dl className="term-list">
                   <div><dt>Classical risk</dt><dd>{item.classical.algorithm.level} · {item.classical.algorithm.rationale}</dd></div>
                   <div><dt>Configuration risk</dt><dd>{item.classical.configuration.level} · {item.classical.configuration.rationale}</dd></div>
@@ -164,16 +166,16 @@ function DependencyReport({ data, assessment, findings, id }: { data: Graph; ass
   );
 }
 
-function MigrationReport({ data }: { data: Graph }) {
+function StructuralOrder({ data }: { data: Graph }) {
   const [page, setPage] = useState(0);
   const ordered = data.migration_order;
   const names = new Map(data.nodes.map((node) => [node.id, node.data.label]));
   const position = new Map(ordered.map((step, index) => [step.component_id, index + 1]));
   const visible = ordered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   return (
-    <section aria-label="Migration report">
-      <StatLine values={[["Migration steps", ordered.length], ["Human review", ordered.filter((step) => step.human_review).length]]} />
-      <ReportDiagnostics errors={data.errors} />
+    <details>
+      <summary>Complete structural ordering ({ordered.length} components)</summary>
+      <p>Static dependency order for all analyzed source modules.</p>
       {visible.length ? <ol className="migration-list" start={page * PAGE_SIZE + 1}>
         {visible.map((step) => <li key={step.component_id}>
           <div className="migration-number mono" aria-hidden="true">{String(position.get(step.component_id)).padStart(2, "0")}</div>
@@ -181,17 +183,185 @@ function MigrationReport({ data }: { data: Graph }) {
             <h2>{step.modules.map((module) => names.get(module) ?? module).join(", ")}</h2>
             {step.prerequisite_components.length > 0 && <p>After {step.prerequisite_components.map((id) => {
               const number = position.get(id);
-              return number === undefined ? id : `step ${number}`;
+              return number === undefined ? id : `component ${number}`;
             }).join(", ")}</p>}
             {step.review_reasons.length > 0 && <ul className="diagnostics">{step.review_reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
           </div>
           <div className="migration-status">{step.priority_score != null && <span className="mono">{step.priority_score}/100</span>}
             {step.human_review && <Tag label="Review" />}</div>
         </li>)}
-      </ol> : <Notice title="No migration steps">The graph did not identify any internal modules to order.</Notice>}
+      </ol> : <p>No internal modules to order.</p>}
       <Pagination count={ordered.length} page={page} setPage={setPage} />
-    </section>
+    </details>
   );
+}
+
+type Plan = NonNullable<Graph["migration_plan"]>;
+type AssessmentEntry = Plan["candidates"][number];
+type PlanComponent = Plan["components"][number];
+type CertificateWorkItem = NonNullable<Plan["certificate_work_items"]>[number];
+
+function MigrationAssessments({ items }: { items: AssessmentEntry[] }) {
+  const [page, setPage] = useState(0);
+  return <>
+    <ul className="detail-list">{items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((item) =>
+      <li key={item.assessment_id}><details>
+        <summary><span className="detail-title">
+          <strong>{assessmentTitle(item)}</strong>
+          <small className="mono">{item.evidence.path}:{item.evidence.line}:{item.evidence.column}</small>
+        </span><Tag label={item.priority.level} /></summary>
+        <div className="detail-body">
+          <CertificateParameters role={item.role} configuration={item.configuration} />
+          <p>Finding confidence · {item.confidence.level}{item.confidence.human_review && " · Finding review required"}</p>
+          {item.confidence.reasons.length > 0 && <ul className="diagnostics">{item.confidence.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
+          {item.recommendations.map((recommendation, i) => <section className="recommendation" key={i}>
+            <h3>{recommendation.action}</h3>
+            <p>{recommendation.rationale}</p>
+            {recommendation.alternatives.length > 0 && <p>Alternatives · {recommendation.alternatives.join(", ")}</p>}
+            {recommendation.prerequisites.length > 0 && <ul className="diagnostics">{recommendation.prerequisites.map((value) => <li key={value}>{value}</li>)}</ul>}
+            {recommendation.references.length > 0 && <p>References · {recommendation.references.map((ref) => ref.identifier).join(", ")}</p>}
+          </section>)}
+          <p className="mono">{item.evidence.finding_id} · {item.evidence.occurrence_ref}</p>
+        </div>
+      </details></li>)}
+    </ul>
+    <Pagination count={items.length} page={page} setPage={setPage} />
+  </>;
+}
+
+function CertificateOccurrences({ entries }: { entries: AssessmentEntry[] }) {
+  const [page, setPage] = useState(0);
+  return <details>
+    <summary>Occurrence evidence ({entries.length})</summary>
+    <ul className="diagnostics">{entries.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((entry) =>
+      <li key={entry.assessment_id}>
+        <span className="mono">{entry.evidence.path}:{entry.evidence.line}:{entry.evidence.column}</span>
+        <p className="mono">{entry.evidence.occurrence_ref}</p>
+      </li>)}</ul>
+    <Pagination count={entries.length} page={page} setPage={setPage} />
+  </details>;
+}
+
+function CertificateWork({ items, entries, candidates, monitor }: {
+  items: CertificateWorkItem[]; entries: Map<string, AssessmentEntry>;
+  candidates: Map<string, AssessmentEntry>; monitor: Set<string>;
+}) {
+  const [page, setPage] = useState(0);
+  return <section aria-label="Certificate work items">
+    <h2>Certificate work items</h2>
+    <p>Review key rotation and issuer reissuance separately. Chain trust and deployment compatibility are unverified.</p>
+    <ul className="detail-list">{items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((item) =>
+      <li key={item.fingerprint_sha256}><details>
+        <summary>Certificate <span className="mono" title={item.fingerprint_sha256}>{item.fingerprint_sha256.slice(0, 12)}</span></summary>
+        <div className="detail-body">{item.actions.map((action) => {
+          const occurrences = action.assessment_ids.flatMap((key) => entries.get(key) ?? []);
+          const candidate = occurrences.find((entry) => candidates.has(entry.assessment_id));
+          const monitored = occurrences.find((entry) => monitor.has(entry.assessment_id));
+          const primary = candidate ?? monitored ?? occurrences[0];
+          if (!primary) return null;
+          return <section className="recommendation" aria-label={assessmentTitle(primary)} key={action.role}>
+            {!candidate && <p>{monitored ? "Monitor" : "Insufficient evidence"}</p>}
+            <MigrationAssessments items={[primary]} />
+            <CertificateOccurrences entries={occurrences} />
+          </section>;
+        })}</div>
+      </details></li>)}</ul>
+    <Pagination count={items.length} page={page} setPage={setPage} />
+  </section>;
+}
+
+function PlanContext({ component, label, edges, nodeName }: {
+  component: PlanComponent; label: (id: string) => string;
+  edges: Map<string, Graph["edges"][number]>; nodeName: (id: string) => string;
+}) {
+  const [page, setPage] = useState(0);
+  const edgeIds = component.import_edges.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  return <details>
+    <summary>Structural context</summary>
+    {component.prerequisite_components.length > 0 && <p>Direct prerequisites · {component.prerequisite_components.map(label).join(", ")}</p>}
+    {component.consumer_components.length > 0 && <p>Direct consumers · {component.consumer_components.map(label).join(", ")}</p>}
+    {component.structural_review_reasons.length > 0 && <ul className="diagnostics" aria-label="Structural review">
+      {component.structural_review_reasons.map((reason) => <li key={reason}>{reason}</li>)}
+    </ul>}
+    {edgeIds.length > 0 && <ul className="diagnostics" aria-label="Import evidence">{edgeIds.map((id) => {
+      const edge = edges.get(id);
+      if (!edge) return null;
+      const { evidence, resolution, confidence } = edge.data;
+      return <li key={id}>
+        {nodeName(edge.source)} → {nodeName(edge.target)} · {resolution} · {Math.round(confidence * 100)}% confidence
+        <p className="mono">{evidence.path}:{evidence.line}:{evidence.column}</p>
+        <p>{edge.data.rationale}</p>
+      </li>;
+    })}</ul>}
+    <Pagination count={component.import_edges.length} page={page} setPage={setPage} />
+  </details>;
+}
+
+function PlanComponents({ components, candidates, data }: {
+  components: PlanComponent[]; candidates: Map<string, AssessmentEntry>; data: Graph;
+}) {
+  const [page, setPage] = useState(0);
+  const nodes = new Map(data.nodes.map((node) => [node.id, node.data.label]));
+  const edges = new Map(data.edges.map((edge) => [edge.id, edge]));
+  const steps = new Map(data.migration_order.map((step) => [step.component_id, step]));
+  const nodeName = (id: string) => nodes.get(id) ?? id;
+  const label = (id: string) => steps.get(id)?.modules.map(nodeName).join(", ") ?? id;
+  return <>
+    <ol className="detail-list" start={page * PAGE_SIZE + 1}>
+      {components.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((component) =>
+        <li key={component.component_id}>
+          <div className="migration-body">
+            <h2>{label(component.component_id)}</h2>
+            <MigrationAssessments items={component.assessment_ids.flatMap((key) => candidates.get(key) ?? [])} />
+            <PlanContext component={component} label={label} edges={edges} nodeName={nodeName} />
+          </div>
+        </li>)}
+    </ol>
+    <Pagination count={components.length} page={page} setPage={setPage} />
+  </>;
+}
+
+function MigrationReport({ data }: { data: Graph }) {
+  const plan = data.migration_plan;
+  const candidates = new Map(plan?.candidates.map((item) => [item.assessment_id, item]));
+  const certificates = plan?.certificate_work_items ?? [];
+  const certificateIds = new Set(certificates.flatMap((item) => item.actions.flatMap((action) => action.assessment_ids)));
+  const allEntries = new Map(plan && [...plan.candidates, ...plan.monitor, ...plan.insufficient_evidence].map((item) =>
+    [item.assessment_id, item] as const) || []);
+  const actionable = plan?.components.filter((component) => component.assessment_ids.length > 0) ?? [];
+  const related = plan?.components.filter((component) => component.assessment_ids.length === 0) ?? [];
+  const unmapped = plan?.candidates.filter((item) => !item.source_modules.length && !certificateIds.has(item.assessment_id)) ?? [];
+  const monitor = plan?.monitor.filter((item) => !certificateIds.has(item.assessment_id)) ?? [];
+  const insufficient = plan?.insufficient_evidence.filter((item) => !certificateIds.has(item.assessment_id)) ?? [];
+  return <section aria-label="Migration report">
+    <ReportDiagnostics errors={data.errors} />
+    {plan ? <>
+      <StatLine values={[["Migration candidates", plan.candidate_work_item_count ?? plan.candidates.length],
+        ["Monitor assessments", plan.monitor.length], ["Insufficient-evidence assessments", plan.insufficient_evidence.length]]} />
+      <p>Ordering and consumers are based on static imports. Runtime impact is unknown.</p>
+      {!plan.candidates.length && <Notice title="No migration candidates">There are no Planned, High, or Immediate assessments with sufficient evidence.</Notice>}
+      {actionable.length > 0 && <section aria-label="Dependency-ordered migration candidates">
+        <PlanComponents components={actionable} candidates={candidates} data={data} />
+      </section>}
+      {unmapped.length > 0 && <section aria-label="Migration candidates without source modules">
+        <h2>Migration candidates without source modules</h2>
+        <MigrationAssessments items={unmapped} />
+      </section>}
+      {certificates.length > 0 && <CertificateWork items={certificates} entries={allEntries} candidates={candidates}
+        monitor={new Set(plan.monitor.map((item) => item.assessment_id))} />}
+      {related.length > 0 && <details>
+        <summary>Related structural components ({related.length})</summary>
+        <PlanComponents components={related} candidates={candidates} data={data} />
+      </details>}
+      {monitor.length > 0 && <details><summary>Monitor ({monitor.length})</summary>
+        <MigrationAssessments items={monitor} />
+      </details>}
+      {insufficient.length > 0 && <details><summary>Insufficient evidence ({insufficient.length})</summary>
+        <MigrationAssessments items={insufficient} />
+      </details>}
+    </> : <Notice title="Migration plan unavailable">Run a new scan to generate the assessment-based plan.</Notice>}
+    <StructuralOrder data={data} />
+  </section>;
 }
 
 function FindingsView({ id }: { id: string }) {

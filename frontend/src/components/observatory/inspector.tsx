@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { Findings, Graph } from "@/lib/api";
+import { assessmentTitle, CertificateParameters } from "../certificate-assessment";
 import { Tag } from "../ui";
 import { kindLabels, type AssessmentContext, type GraphEdge, type GraphNode } from "./graph-data";
 
@@ -87,9 +88,10 @@ export function Inspector({ node, edges, impact, migration, findings, assessment
         <h4>Risk and migration ({assessments.length})</h4>
         {assessments.slice(0, assessmentLimit).map(({ assessment: item, node: record, edge }) =>
           <details key={edge.id}>
-            <summary>{record.data.label} · {edge.data.evidence.path}:{edge.data.evidence.line}</summary>
+            <summary>{item ? assessmentTitle(item) : record.data.label} · {edge.data.evidence.path}:{edge.data.evidence.line}</summary>
             {item ? <>
               <Tag label={item.priority.level} />
+              <CertificateParameters role={item.role} configuration={item.configuration} />
               <p>Assessment confidence · {item.confidence.level}{item.confidence.human_review && " · Human review required"}</p>
               <p>Quantum exposure · {item.quantum.exposure.replaceAll("_", " ")}</p>
               {item.recommendations.map((recommendation, i) => <div key={i}>

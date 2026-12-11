@@ -233,6 +233,15 @@ def test_upload_results_link_to_engine_refs_and_omit_source(
         assert data["findings"]["findings"][0]["finding_id"] == finding.finding_id
         assert data["findings"]["findings"][0]["file"] == "src/crypto.py"
         assert data["assessment"]["assessments"][0]["evidence"]["occurrence_ref"] == ref
+        plan = data["graph"]["migration_plan"]
+        assert len(plan["candidates"]) == 1 and not plan["monitor"]
+        candidate = plan["candidates"][0]
+        assert candidate["evidence"]["occurrence_ref"] == ref
+        assert candidate["priority"]["level"] == "immediate"
+        origin = next(
+            edge for edge in data["graph"]["edges"] if edge["id"] == candidate["assessment_edge_id"]
+        )
+        assert origin["data"]["evidence"] == candidate["evidence"]
         assert ref in {
             node["data"]["occurrence_ref"]
             for node in data["graph"]["nodes"]

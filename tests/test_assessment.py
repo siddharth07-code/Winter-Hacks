@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.x509.oid import NameOID
 
 from ecdat.assessment import assess_path, assess_report
@@ -21,6 +21,7 @@ from ecdat.assessment_models import (
     UrgencyLevel,
 )
 from ecdat.cbom import build_cbom
+from ecdat.graph import graph_path
 from ecdat.models import CryptoFinding, Primitive, RiskLevel, ScanReport
 from ecdat.scanner import scan_path
 
@@ -337,11 +338,87 @@ def test_certificate_public_key_and_signature_have_distinct_assessments(tmp_path
     assert key.configuration.key_size_bits == 1024
     assert key.classical.configuration.level == ClassicalRisk.HIGH
     assert key.operation == Operation.UNKNOWN and key.priority.operation_points == 0
+    assert key.confidence.level == ConfidenceLevel.LOW and key.confidence.human_review
+    assert (
+        key.recommendations[0].action == "Rotate or retire the undersized certificate subject key."
+    )
     assert signature.role == EvidenceRole.CERTIFICATE_SIGNATURE and signature.algorithm == "ECDSA"
     assert signature.configuration.signature_hash == "SHA-256"
     assert signature.configuration.key_size_bits is None
     assert signature.configuration.named_curve is None
     assert "ML-DSA" in signature.recommendations[0].alternatives
+    plan = graph_path(tmp_path).migration_plan
+    assert plan is not None
+    assert plan.candidate_work_item_count == 1
+    assert {item.role for item in plan.candidates} == {
+        EvidenceRole.CERTIFICATE_SUBJECT,
+        EvidenceRole.CERTIFICATE_SIGNATURE,
+    }
+    assert not plan.insufficient_evidence
+
+
+@pytest.mark.parametrize("mixed_usage", [False, True])
+def test_certificate_ca_usage_and_rsa_pss_parameters(tmp_path: Path, mixed_usage: bool) -> None:
+    subject = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    issuer = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Subject CA")])
+    issuer_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Separate issuer")])
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(issuer_name)
+        .public_key(subject.public_key())
+        .serial_number(42)
+        .not_valid_before(start)
+        .not_valid_after(start + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(
+            x509.KeyUsage(False, False, mixed_usage, False, False, True, True, None, None),
+            critical=True,
+        )
+        .sign(
+            issuer,
+            hashes.SHA256(),
+            rsa_padding=padding.PSS(mgf=padding.MGF1(hashes.SHA384()), salt_length=0),
+        )
+    )
+    path = tmp_path / "ca.cer"
+    path.write_bytes(certificate.public_bytes(serialization.Encoding.DER))
+    (finding,) = scan_path(path).findings
+    assert finding.metadata["certificate_ca"] is True
+    assert finding.metadata["certificate_path_length"] == 0
+    assert finding.metadata["certificate_signature_padding"] == "PSS"
+    assert finding.metadata["certificate_signature_hash"] == "sha256"
+    assert finding.metadata["certificate_signature_mgf_hash"] == "sha384"
+    assert finding.metadata["certificate_signature_salt_length"] == 0
+    roles = {item.role: item for item in assess_path(path).assessments}
+    subject_assessment = roles[EvidenceRole.CERTIFICATE_SUBJECT]
+    signature = roles[EvidenceRole.CERTIFICATE_SIGNATURE]
+    assert subject_assessment.configuration.key_size_bits == 2048
+    assert subject_assessment.configuration.certificate_ca is True
+    assert subject_assessment.configuration.certificate_path_length == 0
+    assert "key_cert_sign" in (subject_assessment.configuration.certificate_key_usage or ())
+    assert subject_assessment.operation == (
+        Operation.UNKNOWN if mixed_usage else Operation.SIGNATURE
+    )
+    assert subject_assessment.configuration.padding is None
+    assert subject_assessment.confidence.human_review
+    assert any("permitted use" in reason for reason in subject_assessment.confidence.reasons)
+    assert (
+        signature.configuration.key_size_bits is None
+        and signature.configuration.named_curve is None
+    )
+    assert (
+        signature.configuration.certificate_key_usage is None
+        and signature.configuration.certificate_ca is None
+    )
+    assert signature.configuration.padding == "PSS"
+    assert signature.configuration.signature_hash == "SHA-256"
+    assert signature.configuration.signature_mgf_hash == "SHA-384"
+    assert signature.configuration.signature_salt_length == 0
+    assert all("operation or direction" not in reason for reason in signature.confidence.reasons)
+    assert any("Issuer key parameters" in reason for reason in signature.confidence.reasons)
 
 
 def test_folder_zip_and_reordered_reports_are_deterministic(tmp_path: Path) -> None:

@@ -154,6 +154,10 @@ def _symmetric_risk(ctx: AssessmentContext) -> RiskRating:
     return _UNKNOWN_CONFIGURATION
 
 
+def insecure_rsa_key_size(algorithm: str, size: int | None) -> bool:
+    return algorithm == "RSA" and size is not None and size < 2048
+
+
 def _public_key_risk(ctx: AssessmentContext) -> RiskRating:
     config = ctx.configuration
     ratings: list[RiskRating] = []
@@ -165,7 +169,9 @@ def _public_key_risk(ctx: AssessmentContext) -> RiskRating:
         )
         ratings.append(RiskRating(level, f"The signature uses deprecated {config.signature_hash}."))
     if ctx.algorithm == "RSA":
-        if config.key_size_bits is not None and config.key_size_bits < 2048:
+        if config.key_size_bits is not None and insecure_rsa_key_size(
+            ctx.algorithm, config.key_size_bits
+        ):
             level = ClassicalRisk.CRITICAL if config.key_size_bits < 1024 else ClassicalRisk.HIGH
             ratings.append(
                 RiskRating(
@@ -297,10 +303,23 @@ def assessment_confidence(
         reasons.append("No policy rule covers the observed algorithm.")
     if classical.configuration.level == ClassicalRisk.UNKNOWN:
         reasons.append("Relevant parameter values are missing or outside this policy's coverage.")
-    if ctx.algorithm in {"RSA", "AES"} and ctx.configuration.key_size_bits is None:
+    if ctx.role == EvidenceRole.CERTIFICATE_SIGNATURE and ctx.algorithm in CLASSICAL_PUBLIC_KEY:
+        reasons.append(
+            "Issuer key parameters are unavailable without verified issuer key evidence."
+        )
+    elif ctx.algorithm in {"RSA", "AES"} and ctx.configuration.key_size_bits is None:
         reasons.append("The key size is unknown.")
-    if ctx.operation in {Operation.UNKNOWN, Operation.SIGNATURE, Operation.CIPHER}:
+    if ctx.operation in {Operation.UNKNOWN, Operation.CIPHER} or (
+        ctx.operation == Operation.SIGNATURE and ctx.role == EvidenceRole.SOURCE
+    ):
         reasons.append("The exact operation or direction is unresolved.")
+    if (
+        ctx.role == EvidenceRole.CERTIFICATE_SUBJECT
+        and ctx.configuration.certificate_key_usage is not None
+    ):
+        reasons.append(
+            "Certificate KeyUsage describes permitted use. Deployed use has not been established."
+        )
     if (
         ctx.role != EvidenceRole.CERTIFICATE_SIGNATURE
         and ctx.operation in {Operation.KEY_GENERATION, Operation.KEY_IMPORT, Operation.UNKNOWN}

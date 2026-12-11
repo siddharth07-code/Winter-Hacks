@@ -9,7 +9,7 @@ from .assessment_models import (
     Recommendation,
     StandardReference,
 )
-from .risk_policy import CLASSICAL_PUBLIC_KEY, POST_QUANTUM
+from .risk_policy import CLASSICAL_PUBLIC_KEY, POST_QUANTUM, insecure_rsa_key_size
 
 
 def _nist(identifier: str, path: str) -> StandardReference:
@@ -43,8 +43,10 @@ def _signature(ctx: AssessmentContext) -> Recommendation:
             "Verify CA issuance, trust-store and certificate path support before reissuance.",
         )
     elif ctx.role == EvidenceRole.CERTIFICATE_SUBJECT:
-        action = "Plan migration of the certificate's subject signing key."
-        prerequisites += ("Verify support for subject key types and certificate reissuance.",)
+        action = "Plan rotation of the certificate's subject signing key."
+        prerequisites += (
+            "Verify support for the replacement subject key, then arrange certificate reissuance.",
+        )
     elif ctx.operation == Operation.VERIFICATION:
         action = "Add post-quantum verification for newly issued signatures."
         prerequisites += (
@@ -221,6 +223,23 @@ def recommendations_for(
                 human_review=True,
             )
         if risk in {ClassicalRisk.HIGH, ClassicalRisk.CRITICAL}:
+            if ctx.role == EvidenceRole.CERTIFICATE_SUBJECT and insecure_rsa_key_size(
+                algorithm, ctx.configuration.key_size_bits
+            ):
+                return (
+                    Recommendation(
+                        "Rotate or retire the undersized certificate subject key.",
+                        (),
+                        classical.configuration.rationale,
+                        (
+                            "Confirm key ownership and permitted uses. Coordinate a replacement "
+                            "certificate and relying-party rollout.",
+                        ),
+                        (_TRANSITION, _KEY_MANAGEMENT),
+                        human_review=True,
+                    ),
+                    primary,
+                )
             return (
                 Recommendation(
                     "Address the classical configuration risk alongside the quantum transition.",

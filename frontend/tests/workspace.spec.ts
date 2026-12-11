@@ -11,8 +11,9 @@ function zip(partial = false): Buffer {
 import io, sys, zipfile
 stream = io.BytesIO()
 with zipfile.ZipFile(stream, "w") as archive:
-    archive.writestr("core.py", "import hashlib\\nhashlib.md5(b'fixture')\\n")
+    archive.writestr("core.py", "import hashlib\\nhashlib.md5(b'fixture')\\nhashlib.sha256(b'fixture')\\n")
     archive.writestr("consumer.py", "import core\\n")
+    archive.writestr("unrelated.tsx", "export const App = () => <div />;")
     if sys.argv[1] == "partial":
         archive.writestr("broken.py", "import @")
         archive.writestr("package.json", '{"dependencies":null}')
@@ -100,7 +101,7 @@ test("upload, visit each report, and download the backend CBOM", async ({ page }
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Qyphra");
   await assertViewport(page);
-  await page.screenshot({ path: testInfo.outputPath("landing.png") });
+  if (process.env.QYPHRA_RECORD === "1") await page.screenshot({ path: testInfo.outputPath("landing.png") });
   await page.getByRole("link", { name: "Start a scan" }).click();
   await page.getByRole("button", { name: "Upload and scan" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Choose a non-empty ZIP archive." })).toBeVisible();
@@ -117,7 +118,7 @@ test("upload, visit each report, and download the backend CBOM", async ({ page }
   await expect(page.getByRole("heading", { name: "No matching findings" })).toBeVisible();
   await page.getByLabel("Filter findings").clear();
   await assertViewport(page);
-  await page.screenshot({ path: testInfo.outputPath("findings.png") });
+  if (process.env.QYPHRA_RECORD === "1") await page.screenshot({ path: testInfo.outputPath("findings.png") });
 
   await nav.getByRole("link", { name: "Assessment" }).click();
   await expect(page.getByRole("heading", { name: "Migration urgency" })).toBeVisible();
@@ -131,9 +132,21 @@ test("upload, visit each report, and download the backend CBOM", async ({ page }
   await assertViewport(page);
 
   await nav.getByRole("link", { name: "Migration plan" }).click();
-  await expect(page.getByRole("heading", { name: "core" })).toBeVisible();
+  const plan = page.getByRole("region", { name: "Dependency-ordered migration candidates" });
+  await expect(plan.getByRole("heading", { name: "core" })).toBeVisible();
+  await expect(plan.getByText("MD5 · hashing", { exact: true })).toBeVisible();
+  await expect(plan.getByText("SHA-256 · hashing", { exact: true })).toHaveCount(0);
+  await expect(plan.getByRole("heading", { name: /unrelated/ })).toHaveCount(0);
+  await expect(plan.getByRole("heading", { name: "consumer" })).toHaveCount(0);
+  await plan.getByText("Structural context", { exact: true }).click();
+  await expect(plan.getByText("Direct consumers · consumer")).toBeVisible();
+  await expect(plan.getByText(/consumer → core · confirmed/)).toBeVisible();
+  await page.getByText("Monitor (1)", { exact: true }).click();
+  await expect(page.getByText("SHA-256 · hashing", { exact: true })).toBeVisible();
+  await page.getByText("Complete structural ordering (3 components)").click();
   await expect(page.getByRole("heading", { name: "consumer" })).toBeVisible();
-  await expect(page.getByText("After step 1")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /unrelated/ })).toBeVisible();
+  await expect(page.getByText(/After component \d+/)).toBeVisible();
 
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download CBOM" }).click();
@@ -141,6 +154,59 @@ test("upload, visit each report, and download the backend CBOM", async ({ page }
   await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: "Repository scans" }).click();
   await expect(page.getByRole("link", { name: new RegExp(new URL(overview).pathname.split("/").at(-1)!) })).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("labels certificate roles and groups PEM and DER occurrences in one migration item", async ({ page }) => {
+  const archive = execFileSync("uv", ["run", "--locked", "python", "-c", `
+import io, sys, zipfile
+from datetime import UTC, datetime, timedelta
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.x509.oid import NameOID
+subject = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+issuer = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+start = datetime(2025, 1, 1, tzinfo=UTC)
+cert = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Subject")]))
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Issuer")]))
+        .public_key(subject.public_key()).serial_number(1).not_valid_before(start)
+        .not_valid_after(start + timedelta(days=1))
+        .sign(issuer, hashes.SHA256(), rsa_padding=padding.PSS(mgf=padding.MGF1(hashes.SHA384()), salt_length=20)))
+stream = io.BytesIO()
+with zipfile.ZipFile(stream, "w") as archive:
+    archive.writestr("ca.pem", cert.public_bytes(serialization.Encoding.PEM))
+    archive.writestr("ca.der", cert.public_bytes(serialization.Encoding.DER))
+sys.stdout.buffer.write(stream.getvalue())
+`], { cwd: root });
+  await page.goto("/workspace/new");
+  await submit(page, archive);
+  await expect(page.getByRole("status").getByText(/^completed$/i)).toBeVisible();
+  const navigation = page.getByRole("navigation", { name: "Scan reports" });
+  await navigation.getByRole("link", { name: "Assessment" }).click();
+  const report = page.getByRole("region", { name: "Assessment report" });
+  const issuer = report.locator("details").filter({ hasText: "Issuer signature · RSA" }).first();
+  await issuer.locator("summary").click();
+  await expect(issuer.getByLabel("Certificate parameters")).toContainText("SHA-384");
+  await expect(issuer.getByText("Issuer key parameters are unavailable", { exact: false })).toBeVisible();
+  await expect(issuer.getByText(/operation or direction is unresolved/)).toHaveCount(0);
+  const subject = report.locator("details").filter({ hasText: "Subject public key · RSA" }).first();
+  await subject.locator("summary").click();
+  await expect(subject.getByLabel("Certificate parameters")).toContainText("1024 bits");
+  await expect(subject.getByText("Rotate or retire the undersized certificate subject key.")).toBeVisible();
+
+  await navigation.getByRole("link", { name: "Migration plan" }).click();
+  await expect(page.getByText("Migration candidates", { exact: true }).locator("..").locator("dd")).toHaveText("1");
+  const work = page.getByRole("region", { name: "Certificate work items" });
+  const cards = work.locator(":scope > ul > li > details");
+  await expect(cards).toHaveCount(1);
+  await cards.locator(":scope > summary").click();
+  await expect(work.getByRole("region", { name: "Issuer signature · RSA" })).toBeVisible();
+  const action = work.getByRole("region", { name: "Subject public key · RSA" });
+  await action.getByText("Occurrence evidence (2)").click();
+  const occurrences = action.getByText("Occurrence evidence (2)").locator("..").getByRole("list");
+  await expect(occurrences.getByText("ca.pem:1:1", { exact: true })).toBeVisible();
+  await expect(occurrences.getByText("ca.der:1:1", { exact: true })).toBeVisible();
+  await assertViewport(page);
 });
 
 test("partial reports, failed archives, and unknown scan IDs", async ({ page }) => {

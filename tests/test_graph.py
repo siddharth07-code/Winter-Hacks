@@ -262,6 +262,79 @@ def test_sccs_self_cycles_and_dependency_first_risk_order(tmp_path: Path) -> Non
     assert all(report.migration_order[index[name]].human_review for name in ("tie_a", "tie_b"))
 
 
+def test_migration_plan_has_zero_candidates_for_non_crypto_modules(tmp_path: Path) -> None:
+    _write(tmp_path, {"app.tsx": "export const App = () => <div />;\n"})
+    report = graph_path(tmp_path)
+    assert len(report.migration_order) == 1
+    assert report.migration_plan is not None
+    assert report.migration_plan.candidates == report.migration_plan.components == ()
+
+
+def test_migration_plan_keeps_transitive_context_and_cycles(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "crypto_base.py": 'import hashlib\nhashlib.md5(b"x")\n',
+            "bridge.py": 'import crypto_base\nimport hashlib\nhashlib.sha256(b"x")\n',
+            "upgrade.py": 'import bridge\nimport peer\nimport hashlib\nhashlib.md5(b"y")\n',
+            "peer.py": "import upgrade\n",
+            "consumer.py": "import upgrade\n",
+            "unrelated.tsx": "export const App = () => <div />;\n",
+        },
+    )
+    graph = graph_path(tmp_path)
+    plan = graph.migration_plan
+    assert plan is not None
+    assert [(item.algorithm, item.priority.level) for item in plan.candidates] == [
+        ("MD5", "immediate"),
+        ("MD5", "immediate"),
+    ]
+    assert [(item.algorithm, item.priority.level) for item in plan.monitor] == [
+        ("SHA-256", "monitor")
+    ]
+    assert graph_path(tmp_path).migration_plan == plan
+    assert all(item.recommendations and item.evidence.occurrence_ref for item in plan.candidates)
+    names = {node.id: node.data.label for node in graph.nodes}
+    groups = {
+        frozenset(names[module] for module in step.modules): step.component_id
+        for step in graph.migration_order
+    }
+    base, bridge, cycle, consumer = (
+        groups[frozenset(key)]
+        for key in (
+            ("crypto_base",),
+            ("bridge",),
+            ("upgrade", "peer"),
+            ("consumer",),
+        )
+    )
+    context = {item.component_id: item for item in plan.components}
+    assert list(context) == [base, bridge, cycle, consumer]
+    unrelated = {
+        node.id
+        for node in graph.nodes
+        if node.type == NodeKind.MODULE and node.data.path == "unrelated.tsx"
+    }
+    assert unrelated
+    assert all(
+        not unrelated.intersection(step.modules)
+        for step in graph.migration_order
+        if step.component_id in context
+    )
+    assert context[cycle].prerequisite_components == (bridge,)
+    assert context[bridge].prerequisite_components == (base,)
+    assert context[cycle].consumer_components == (consumer,)
+    assert not context[bridge].assessment_ids and not context[consumer].assessment_ids
+    assert any("cycle" in reason for reason in context[cycle].structural_review_reasons)
+    edges = {edge.id: edge for edge in graph.edges}
+    cycle_imports = [edges[id_] for id_ in context[cycle].import_edges]
+    assert any(edge.data.resolution == Resolution.INFERRED for edge in cycle_imports)
+    assert any(edge.data.resolution == Resolution.CONFIRMED for edge in cycle_imports)
+    assert all(
+        edges[item.assessment_edge_id].data.evidence == item.evidence for item in plan.candidates
+    )
+
+
 def test_assessment_certificate_cbom_links_and_private_key_exclusion(tmp_path: Path) -> None:
     start = datetime(2025, 1, 1, tzinfo=UTC)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ECDAT fixture")])
@@ -307,6 +380,42 @@ def test_assessment_certificate_cbom_links_and_private_key_exclusion(tmp_path: P
         for occurrence in component.get("evidence", {}).get("occurrences", ())
     }
     assert {node.data.occurrence_ref for node in graph_assessments} == refs
+    assert report.migration_plan is not None
+    certificate_candidates = [
+        item for item in report.migration_plan.candidates if item.role == "certificate_signature"
+    ]
+    assert len(certificate_candidates) == 2
+    assert all(not item.source_modules for item in certificate_candidates)
+    assert {item.evidence.path for item in certificate_candidates} == {
+        "certs/example.pem",
+        "certs/example.der",
+    }
+    assert all(item.evidence.occurrence_ref in refs for item in certificate_candidates)
+    assert any(
+        item.role == "certificate_subject_key"
+        for item in report.migration_plan.insufficient_evidence
+    )
+    assert report.migration_plan.candidate_work_item_count == 2
+    (work_item,) = report.migration_plan.certificate_work_items
+    assert work_item.fingerprint_sha256 == certificate.fingerprint(hashes.SHA256()).hex()
+    assert {action.role for action in work_item.actions} == {
+        "certificate_signature",
+        "certificate_subject_key",
+    }
+    entries = {
+        item.assessment_id: item
+        for item in (
+            *report.migration_plan.candidates,
+            *report.migration_plan.insufficient_evidence,
+        )
+    }
+    for action in work_item.actions:
+        occurrences = [entries[id_].evidence for id_ in action.assessment_ids]
+        assert {evidence.path for evidence in occurrences} == {
+            "certs/example.pem",
+            "certs/example.der",
+        }
+        assert len({evidence.occurrence_ref for evidence in occurrences}) == 2
     certificates = [node for node in report.nodes if node.type == NodeKind.CERTIFICATE]
     assert len(certificates) == 1
     certificate_node = certificates[0]

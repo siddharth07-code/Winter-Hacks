@@ -84,14 +84,38 @@ the blast radius of an MD5 finding in `crypto_core.py` includes both importers.
 This identifies code to review. Runtime impact stays `unknown`; the scanner
 has no execution, call-chain, deployment, or service-architecture evidence.
 
-Migration planning uses internal import edges. NetworkX groups strongly
+Structural ordering uses internal import edges. NetworkX groups strongly
 connected modules, including self-import cycles, and contracts them into a
 directed acyclic graph. Dependencies precede importers. Among ready components
 the highest Phase 4 score wins, using the maximum score of findings in each
 component's source files. Ties use stable labels and IDs. Cycles, equally
 ranked ready components, inferred or unresolved imports, and shared source
 ownership receive review flags. A cyclic component is one review unit.
-Components without findings can appear as structural prerequisites.
+The existing `migration_order` field includes every structural component.
+
+The `migration_plan` projection retains assessments by finding and evidence
+role. Planned, High, and Immediate assessments with medium or high confidence
+are candidates. Low confidence normally sends an assessment to **Insufficient
+evidence**. An independently measured undersized RSA subject key remains a
+candidate and keeps its finding review flags. Monitor assessments have their own
+category. Structural review lists cycles, inferred or unresolved imports, and
+ambiguous module ownership.
+
+Candidates cite the original assessment edge, source location, and CBOM
+occurrence. Certificate work items group matching fingerprints. Each group
+retains its separate subject-key and issuer-signature actions and links to all
+original assessments and occurrences. A certificate with an actionable role
+counts once, even when several files contain it. Certificates remain outside
+the module order. Chain trust and deployment compatibility remain unverified.
+A finding mapped
+to multiple modules can appear in more than one component and counts once.
+The plan retains prerequisite and consumer components reachable by static
+imports. These components only carry migration work when they have
+candidates. Direct component links retain chains through context-only
+components, and candidate groups follow the original dependency-first
+ordering. The graph's original import edge IDs provide provenance and
+distinguish confirmed, inferred, and unresolved imports. Runtime impact
+remains unknown.
 
 ## Bounds and cost
 
@@ -105,8 +129,9 @@ A limit or unsafe archive fails the command. Recoverable file errors produce
 the available graph and status 1. Source code is parsed offline.
 
 After indexing and parsing, SCC detection is linear in graph nodes and edges.
-Migration planning uses a heap over the condensed graph, plus sorting for
-stable output. Each impact query can traverse the graph once per direction
+Structural ordering uses a heap over the condensed graph, plus sorting for
+stable output. The plan uses two reachability passes over that graph without
+materializing transitive paths. Each impact query can traverse the graph once per direction
 and confidence view. The graph, evidence, and analyses are held in memory
 within the construction limits.
 Folder and ZIP exports match when the input has the same relative layout.

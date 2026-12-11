@@ -213,6 +213,19 @@ export interface components {
                 [key: string]: components["schemas"]["JsonValue"];
             }[];
         };
+        /** CertificateAction */
+        CertificateAction: {
+            role: components["schemas"]["EvidenceRole"];
+            /** Assessment Ids */
+            assessment_ids: string[];
+        };
+        /** CertificateWorkItem */
+        CertificateWorkItem: {
+            /** Fingerprint Sha256 */
+            fingerprint_sha256: string;
+            /** Actions */
+            actions: components["schemas"]["CertificateAction"][];
+        };
         /** ClassicalAssessment */
         ClassicalAssessment: {
             algorithm: components["schemas"]["RiskRating"];
@@ -248,6 +261,16 @@ export interface components {
             configured_tls_version?: string | null;
             /** Negotiated Tls Version */
             negotiated_tls_version?: string | null;
+            /** Certificate Ca */
+            certificate_ca?: boolean | null;
+            /** Certificate Path Length */
+            certificate_path_length?: number | null;
+            /** Certificate Key Usage */
+            certificate_key_usage?: string[] | null;
+            /** Signature Mgf Hash */
+            signature_mgf_hash?: string | null;
+            /** Signature Salt Length */
+            signature_salt_length?: number | null;
         };
         /** CryptoFinding */
         CryptoFinding: {
@@ -451,6 +474,7 @@ export interface components {
             summary?: {
                 [key: string]: number;
             };
+            migration_plan?: components["schemas"]["MigrationPlan"] | null;
         };
         /** HealthResponse */
         HealthResponse: {
@@ -537,6 +561,58 @@ export interface components {
             diagnostics: components["schemas"]["Diagnostic"][];
         };
         JsonValue: unknown;
+        /** MigrationAssessment */
+        MigrationAssessment: {
+            /** Assessment Id */
+            assessment_id: string;
+            role: components["schemas"]["EvidenceRole"];
+            /** Algorithm */
+            algorithm: string;
+            operation: components["schemas"]["Operation"];
+            priority: components["schemas"]["MigrationPriority"];
+            confidence: components["schemas"]["AssessmentConfidence"];
+            /** Recommendations */
+            recommendations: components["schemas"]["Recommendation"][];
+            evidence: components["schemas"]["EdgeEvidence"];
+            /** Assessment Edge Id */
+            assessment_edge_id: string;
+            /** Source Modules */
+            source_modules: string[];
+            configuration?: components["schemas"]["Configuration"] | null;
+        };
+        /** MigrationComponent */
+        MigrationComponent: {
+            /** Component Id */
+            component_id: string;
+            /** Assessment Ids */
+            assessment_ids: string[];
+            /** Prerequisite Components */
+            prerequisite_components: string[];
+            /** Consumer Components */
+            consumer_components: string[];
+            /** Import Edges */
+            import_edges: string[];
+            /** Structural Review Reasons */
+            structural_review_reasons: string[];
+        };
+        /** MigrationPlan */
+        MigrationPlan: {
+            /** Candidates */
+            candidates: components["schemas"]["MigrationAssessment"][];
+            /** Monitor */
+            monitor: components["schemas"]["MigrationAssessment"][];
+            /** Insufficient Evidence */
+            insufficient_evidence: components["schemas"]["MigrationAssessment"][];
+            /** Components */
+            components: components["schemas"]["MigrationComponent"][];
+            /**
+             * Certificate Work Items
+             * @default []
+             */
+            certificate_work_items: components["schemas"]["CertificateWorkItem"][];
+            /** Candidate Work Item Count */
+            candidate_work_item_count?: number | null;
+        };
         /** MigrationPriority */
         MigrationPriority: {
             level: components["schemas"]["UrgencyLevel"];

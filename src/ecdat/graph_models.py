@@ -6,6 +6,15 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from .assessment_models import (
+    AssessmentConfidence,
+    Configuration,
+    EvidenceRole,
+    MigrationPriority,
+    Operation,
+    Recommendation,
+)
+
 
 def stable_id(kind: str, *parts: str | int) -> str:
     encoded = json.dumps(parts, ensure_ascii=True, separators=(",", ":")).encode()
@@ -133,6 +142,53 @@ class ImpactReport:
 
 
 @dataclass(frozen=True, slots=True)
+class MigrationAssessment:
+    assessment_id: str
+    role: EvidenceRole
+    algorithm: str
+    operation: Operation
+    priority: MigrationPriority
+    confidence: AssessmentConfidence
+    recommendations: tuple[Recommendation, ...]
+    evidence: EdgeEvidence
+    assessment_edge_id: str
+    source_modules: tuple[str, ...]
+    configuration: Configuration | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MigrationComponent:
+    component_id: str
+    assessment_ids: tuple[str, ...]
+    prerequisite_components: tuple[str, ...]
+    consumer_components: tuple[str, ...]
+    import_edges: tuple[str, ...]
+    structural_review_reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CertificateAction:
+    role: EvidenceRole
+    assessment_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CertificateWorkItem:
+    fingerprint_sha256: str
+    actions: tuple[CertificateAction, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MigrationPlan:
+    candidates: tuple[MigrationAssessment, ...]
+    monitor: tuple[MigrationAssessment, ...]
+    insufficient_evidence: tuple[MigrationAssessment, ...]
+    components: tuple[MigrationComponent, ...]
+    certificate_work_items: tuple[CertificateWorkItem, ...] = ()
+    candidate_work_item_count: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class GraphReport:
     schema_version: str
     assessment_policy_version: str
@@ -143,6 +199,7 @@ class GraphReport:
     errors: tuple[str, ...]
     impacts: tuple[ImpactReport, ...] = ()
     summary: dict[str, int] = field(default_factory=dict)
+    migration_plan: MigrationPlan | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

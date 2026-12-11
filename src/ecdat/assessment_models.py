@@ -82,6 +82,11 @@ class Configuration:
     tls_setting: str | None = None
     configured_tls_version: str | None = None
     negotiated_tls_version: str | None = None
+    certificate_ca: bool | None = None
+    certificate_path_length: int | None = None
+    certificate_key_usage: tuple[str, ...] | None = None
+    signature_mgf_hash: str | None = None
+    signature_salt_length: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

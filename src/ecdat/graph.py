@@ -27,6 +27,7 @@ from .graph_models import (
 )
 from .graph_resolution import ImportResolver, ImportTarget
 from .ingestion import prepare_repository
+from .migration_plan import build_migration_plan
 from .models import Primitive
 
 _RESOLUTION_CONFIDENCE = {
@@ -311,6 +312,7 @@ def build_graph(
             "cyclic_components": sum(component.cyclic for component in components),
             "errors": len(inputs.scan.errors),
         },
+        build_migration_plan(assessment.assessments, analysis, components, migration, edges),
     )
 
 

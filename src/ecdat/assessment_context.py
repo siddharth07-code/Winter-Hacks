@@ -261,6 +261,35 @@ def _certificate_signature(name: str) -> tuple[str, str | None]:
     return algorithm_family(name), None
 
 
+def _nonnegative_int(value: object) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def _subject_operation(
+    subject: str, subject_name: str, usage: tuple[str, ...] | None, ca: bool | None
+) -> Operation:
+    if usage is not None:
+        flags = set(usage)
+        signing = {"digital_signature", "content_commitment", "crl_sign"}
+        if ca is True:
+            signing.add("key_cert_sign")
+        if flags and flags <= signing and subject != "ECDH":
+            return Operation.SIGNATURE
+        if "key_agreement" in flags and flags <= {
+            "key_agreement",
+            "encipher_only",
+            "decipher_only",
+        }:
+            if subject in {"ECDH", "Elliptic Curve"}:
+                return Operation.KEY_AGREEMENT
+        return Operation.UNKNOWN
+    if subject_name.upper() in _RSA_PSS_NAMES or subject in {"EdDSA", "DSA", "ECDSA"}:
+        return Operation.SIGNATURE
+    if subject == "ECDH":
+        return Operation.KEY_AGREEMENT
+    return Operation.UNKNOWN
+
+
 def contexts_for(finding: CryptoFinding) -> Iterator[AssessmentContext]:
     if finding.primitive != Primitive.CERTIFICATE:
         family = algorithm_family(finding.algorithm)
@@ -275,22 +304,27 @@ def contexts_for(finding: CryptoFinding) -> Iterator[AssessmentContext]:
     metadata = finding.metadata
     subject_name = _text(metadata.get("subject_public_key_algorithm")) or "Unknown"
     subject = algorithm_family(subject_name)
-    subject_operation = {
-        "ECDH": Operation.KEY_AGREEMENT,
-        "EdDSA": Operation.SIGNATURE,
-        "DSA": Operation.SIGNATURE,
-        "ECDSA": Operation.SIGNATURE,
-    }.get(subject, Operation.UNKNOWN)
+    raw_usage = metadata.get("certificate_key_usage")
+    usage = (
+        tuple(raw_usage)
+        if isinstance(raw_usage, (list, tuple)) and all(isinstance(flag, str) for flag in raw_usage)
+        else None
+    )
+    raw_ca = metadata.get("certificate_ca")
+    ca = raw_ca if type(raw_ca) is bool else None
     curve = _text(metadata.get("named_curve"))
     if curve is None and subject_name.upper() in {"X25519", "X448", "ED25519", "ED448"}:
         curve = subject_name.lower()
     yield AssessmentContext(
         EvidenceRole.CERTIFICATE_SUBJECT,
         subject,
-        subject_operation,
+        _subject_operation(subject, subject_name, usage, ca),
         Configuration(
             key_size_bits=_bits(metadata.get("subject_public_key_size_bits")),
             named_curve=curve,
+            certificate_ca=ca,
+            certificate_path_length=_nonnegative_int(metadata.get("certificate_path_length")),
+            certificate_key_usage=usage,
         ),
     )
     signature = _text(metadata.get("certificate_signature_algorithm")) or "Unknown"
@@ -299,5 +333,12 @@ def contexts_for(finding: CryptoFinding) -> Iterator[AssessmentContext]:
         EvidenceRole.CERTIFICATE_SIGNATURE,
         family,
         Operation.SIGNATURE,
-        Configuration(signature_hash=_digest(metadata.get("certificate_signature_hash")) or digest),
+        Configuration(
+            signature_hash=_digest(metadata.get("certificate_signature_hash")) or digest,
+            padding=_text(metadata.get("certificate_signature_padding")),
+            signature_mgf_hash=_digest(metadata.get("certificate_signature_mgf_hash")),
+            signature_salt_length=_nonnegative_int(
+                metadata.get("certificate_signature_salt_length")
+            ),
+        ),
     )

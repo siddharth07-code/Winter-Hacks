@@ -5,7 +5,7 @@ import re
 from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.x509.oid import PublicKeyAlgorithmOID, SignatureAlgorithmOID
 
 from .discovery import Detection, curve_metadata
@@ -36,6 +36,61 @@ _SIGNATURE_NAMES.update(
         SignatureAlgorithmOID.ED448: "Ed448",
     }
 )
+_KEY_USAGES = (
+    "digital_signature",
+    "content_commitment",
+    "key_encipherment",
+    "data_encipherment",
+    "key_agreement",
+    "key_cert_sign",
+    "crl_sign",
+)
+
+
+def _subject_usage(certificate: x509.Certificate, metadata: dict[str, object]) -> None:
+    try:
+        extensions = certificate.extensions
+    except (ValueError, x509.DuplicateExtension, x509.UnsupportedGeneralNameType):
+        return
+    for extension in extensions:
+        if isinstance(extension.value, x509.BasicConstraints):
+            metadata["certificate_ca"] = extension.value.ca
+            if extension.value.path_length is not None:
+                metadata["certificate_path_length"] = extension.value.path_length
+        elif isinstance(extension.value, x509.KeyUsage):
+            usage = extension.value
+            flags = [name for name in _KEY_USAGES if getattr(usage, name)]
+            if usage.key_agreement:
+                flags += [
+                    name for name in ("encipher_only", "decipher_only") if getattr(usage, name)
+                ]
+            metadata["certificate_key_usage"] = flags
+
+
+def _signature_parameters(certificate: x509.Certificate, metadata: dict[str, object]) -> None:
+    try:
+        signature_hash = certificate.signature_hash_algorithm
+    except (UnsupportedAlgorithm, ValueError):
+        signature_hash = None
+    if signature_hash is not None:
+        metadata["certificate_signature_hash"] = signature_hash.name
+    if certificate.signature_algorithm_oid != SignatureAlgorithmOID.RSASSA_PSS:
+        return
+    metadata["certificate_signature_padding"] = "PSS"
+    try:
+        parameters = certificate.signature_algorithm_parameters
+    except (UnsupportedAlgorithm, ValueError):
+        return
+    if not isinstance(parameters, padding.PSS):
+        return
+    # cryptography 51 has no public accessor for the decoded salt length or MGF1 digest.
+    salt = getattr(parameters, "_salt_length", None)
+    if type(salt) is int and salt >= 0:
+        metadata["certificate_signature_salt_length"] = salt
+    mgf = parameters.mgf
+    digest = getattr(mgf, "_algorithm", None) if isinstance(mgf, padding.MGF1) else None
+    if isinstance(digest, hashes.HashAlgorithm):
+        metadata["certificate_signature_mgf_hash"] = digest.name
 
 
 def _certificate_detection(
@@ -53,12 +108,8 @@ def _certificate_detection(
         ),
         "certificate_signature_algorithm_oid": signature_oid.dotted_string,
     }
-    try:
-        signature_hash = certificate.signature_hash_algorithm
-    except (UnsupportedAlgorithm, ValueError):
-        signature_hash = None
-    if signature_hash is not None:
-        metadata["certificate_signature_hash"] = signature_hash.name
+    _signature_parameters(certificate, metadata)
+    _subject_usage(certificate, metadata)
     if key_oid == PublicKeyAlgorithmOID.EC_PUBLIC_KEY or (
         include_key_sizes
         and key_oid in {PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5, PublicKeyAlgorithmOID.RSASSA_PSS}

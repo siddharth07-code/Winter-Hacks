@@ -41,7 +41,8 @@ curl -fsS "http://127.0.0.1:8000/api/v1/scans/$SCAN_ID/cbom" > cbom.json
 - `GET /api/v1/scans/{id}/findings` returns the scan report with
   repository-relative findings.
 - `GET /api/v1/scans/{id}/assessment` returns risk and migration assessments.
-- `GET /api/v1/scans/{id}/graph` returns the dependency graph and migration order.
+- `GET /api/v1/scans/{id}/graph` returns the dependency graph, complete
+  structural `migration_order`, and assessment-based `migration_plan`.
 - `GET /api/v1/scans/{id}/cbom` returns a CycloneDX 1.6 CBOM.
 
 Reports retain their schemas, finding IDs, and CBOM occurrence references.
@@ -50,7 +51,16 @@ redaction notice in findings, assessment evidence, and CBOM evidence.
 The API omits dependency constraints that look like URLs or other
 non-version data. Paths in reports identify files inside the uploaded
 repository. The graph endpoint exports JSON with structural dependencies
-and unknown runtime impact.
+and unknown runtime impact. The additive migration plan references original
+graph relationships and includes source locations without source excerpts.
+`certificate_work_items` groups certificate assessments by fingerprint and
+role, and `candidate_work_item_count` counts each actionable certificate once.
+The assessment lists still retain each original occurrence.
+
+Certificate assessments distinguish issuer signatures from subject public keys.
+Subject evidence includes available Basic Constraints and Key Usage. Signature
+evidence includes the digest and independently decoded RSA-PSS parameters.
+Issuer key parameters and deployed use remain unknown.
 
 API errors use `{"error":{"code":"…","message":"…"}}`. An unknown or evicted
 job returns 404. An unavailable result returns 409. A full queue returns 429

@@ -74,6 +74,10 @@ class GraphAnalysis:
             return self._files_by_path[selector]
         raise ValueError("impact subject must be a graph node ID or an indexed relative file path")
 
+    def source_modules(self, path: str) -> tuple[str, ...]:
+        file = self._files_by_path.get(path)
+        return tuple(sorted(self.file_modules.get(file, ()))) if file else ()
+
     def impact(self, selector: str) -> ImpactReport:
         subject = self._subject(selector)
         kind = self.nodes[subject].type
