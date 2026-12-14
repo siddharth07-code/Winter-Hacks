@@ -45,6 +45,9 @@ examples, and the typed Python entry points.
 The [graph guide](docs/graph.md) explains import resolution, impact queries, and exports.
 The [local API guide](docs/api.md) covers startup, ZIP uploads, and report retrieval.
 The [frontend guide](docs/frontend.md) covers the scanning workspace and browser tests.
+The [knowledge corpus guide](docs/corpus.md) explains source verification, local ingestion,
+and page-level citations.
+The [retrieval guide](docs/retrieval.md) covers local search and benchmark results.
 
 ## Compatibility with ECDAT
 

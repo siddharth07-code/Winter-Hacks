@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 from .assessment import assess_path
@@ -18,7 +19,8 @@ def build_parser(*, prog: str = "qyphra") -> argparse.ArgumentParser:
             "Qyphra. Discover. Assess. Evolve. "
             "Agentic cryptographic intelligence and post-quantum migration planning platform."
         ),
-        epilog="The current CLI runs static repository analysis. ecdat is a compatibility alias.",
+        epilog="The CLI supports static repository analysis and local standards ingestion. "
+        "ecdat is a compatibility alias.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     scan = subparsers.add_parser("scan", help="scan a file, directory, or ZIP repository")
@@ -49,11 +51,85 @@ def build_parser(*, prog: str = "qyphra") -> argparse.ArgumentParser:
     cbom.add_argument("--name", help="application name used in CBOM metadata")
     cbom.add_argument("--output", "-o", type=Path)
     cbom.add_argument("--pretty", action="store_true")
+    corpus = subparsers.add_parser("corpus", help="manage the local authoritative standards corpus")
+    corpus.add_argument("--directory", type=Path, default=Path(".qyphra-corpus"))
+    actions = corpus.add_subparsers(dest="action", required=True)
+    actions.add_parser("sources", help="list the verified publication registry")
+    actions.add_parser("status", help="show the local corpus manifest")
+    actions.add_parser("index", help="build a local search index from cached publications")
+    search = actions.add_parser("search", help="search the local corpus index")
+    search.add_argument("query")
+    search.add_argument("--method", choices=("bm25", "semantic", "hybrid"), default="hybrid")
+    search.add_argument("--limit", type=int, default=5)
+    evaluation = actions.add_parser("evaluate", help="score retrieval against labeled citations")
+    evaluation.add_argument("queries", type=Path)
+    evidence = actions.add_parser("evidence", help="retrieve standards evidence for a scan report")
+    evidence.add_argument("report", type=Path, help="existing scan or API findings JSON")
+    evidence.add_argument("--method", choices=("bm25", "semantic", "hybrid"), default="bm25")
+    evidence.add_argument("--limit", type=int, default=5, help="maximum citations per finding")
+    guidance = actions.add_parser(
+        "guidance", help="review applicable standards guidance for a scan"
+    )
+    guidance.add_argument("report", type=Path, help="existing scan or API findings JSON")
+    for action, help_text in (
+        ("ingest", "download missing allowlisted sources"),
+        ("refresh", "recheck sources and retain changed snapshots"),
+    ):
+        operation = actions.add_parser(action, help=help_text)
+        operation.add_argument("sources", nargs="*", metavar="SOURCE_ID")
     return parser
 
 
 def main(*, prog: str = "qyphra") -> int:
     args = build_parser(prog=prog).parse_args()
+    if args.command == "corpus":
+        from .corpus import ingest, load_manifest
+        from .corpus_fetch import CorpusError
+        from .corpus_registry import REGISTRY_VERSION, SOURCES
+
+        try:
+            if args.action == "sources":
+                result = {
+                    "registry_version": REGISTRY_VERSION,
+                    "sources": [asdict(source) for source in SOURCES.values()],
+                }
+            elif args.action == "status":
+                result = load_manifest(args.directory)
+            elif args.action in {"index", "search", "evaluate", "evidence", "guidance"}:
+                from .retrieval import build_index, open_index
+
+                if args.action == "index":
+                    result = build_index(args.directory)
+                elif args.action == "search":
+                    index = open_index(args.directory)
+                    result = {
+                        "method": args.method,
+                        "results": index.search(args.query, args.method, args.limit),
+                    }
+                elif args.action == "evaluate":
+                    from .retrieval_eval import evaluate, load_queries
+
+                    result = evaluate(open_index(args.directory), load_queries(args.queries))
+                elif args.action == "evidence":
+                    from .finding_evidence import evidence_for_findings, load_findings
+
+                    findings = load_findings(args.report)
+                    result = evidence_for_findings(
+                        open_index(args.directory), findings, args.method, args.limit
+                    )
+                else:
+                    from .finding_evidence import load_findings
+                    from .finding_guidance import guidance_for_findings
+
+                    findings = load_findings(args.report)
+                    result = guidance_for_findings(open_index(args.directory), findings)
+            else:
+                result = ingest(args.directory, args.sources, refresh=args.action == "refresh")
+        except (OSError, CorpusError) as exc:
+            print(f"{prog} corpus: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return int(any(item["status"] == "failed" for item in result.get("results", [])))
     if args.command == "scan":
         report = scan_path(args.target)
         result = report.to_dict()

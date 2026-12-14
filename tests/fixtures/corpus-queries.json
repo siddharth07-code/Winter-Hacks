@@ -1,0 +1,132 @@
+[
+  {
+    "id": "kem-sizes",
+    "query": "Which ML-KEM parameter sets are approved and how many bytes are their keys and ciphertexts?",
+    "citations": [
+      "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf#page=48"
+    ]
+  },
+  {
+    "id": "kem-entropy",
+    "query": "How much fresh randomness does ML-KEM Encaps generate before returning the shared secret and ciphertext?",
+    "citations": [
+      "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf#page=45",
+      "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf#page=46"
+    ]
+  },
+  {
+    "id": "kem-rejection",
+    "query": "Why does ML-KEM return a pseudorandom shared secret rather than reveal that decrypting and re-encrypting a ciphertext disagreed?",
+    "citations": [
+      "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf#page=42",
+      "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf#page=43"
+    ]
+  },
+  {
+    "id": "dsa-sizes",
+    "query": "Find the table of ML-DSA public key, private key and signature sizes in bytes.",
+    "citations": [
+      "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf#page=26"
+    ]
+  },
+  {
+    "id": "dsa-randomness",
+    "query": "Where does ML-DSA explain hedged signing and the optional deterministic variant?",
+    "citations": [
+      "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf#page=27",
+      "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf#page=28"
+    ]
+  },
+  {
+    "id": "slh-sets",
+    "query": "Find the approved SLH-DSA parameter sets for SHAKE and SHA2.",
+    "citations": [
+      "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf#page=53"
+    ]
+  },
+  {
+    "id": "slh-pure",
+    "query": "How does Pure SLH-DSA process a context string while signing?",
+    "citations": [
+      "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf#page=48"
+    ]
+  },
+  {
+    "id": "ecdsa-nonce",
+    "query": "Where does DSS define generation of the per-message secret number for deterministic ECDSA?",
+    "citations": [
+      "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf#page=32"
+    ]
+  },
+  {
+    "id": "key-equivalence",
+    "query": "What RSA modulus length is comparable to 112 bits of symmetric security strength?",
+    "citations": [
+      "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-57pt1r5.pdf#page=67"
+    ]
+  },
+  {
+    "id": "tdea-transition",
+    "query": "When does NIST disallow three-key TDEA encryption, and can legacy ciphertext still be decrypted?",
+    "citations": [
+      "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-131Ar2.pdf#page=13"
+    ]
+  },
+  {
+    "id": "pki-ca",
+    "query": "Which certificate extensions control keyCertSign and pathLenConstraint for a CA?",
+    "citations": [
+      "https://www.rfc-editor.org/rfc/rfc5280.html#section-4.2.1.3",
+      "https://www.rfc-editor.org/rfc/rfc5280.html#section-4.2.1.9"
+    ]
+  },
+  {
+    "id": "pki-path",
+    "query": "What does the RFC 5280 basic path validation algorithm require?",
+    "citations": [
+      "https://www.rfc-editor.org/rfc/rfc5280.html#section-6.1"
+    ]
+  },
+  {
+    "id": "rsa-pss",
+    "query": "Where are the RSASSA-PSS defaults for hashAlgorithm, maskGenAlgorithm and saltLength specified?",
+    "citations": [
+      "https://www.rfc-editor.org/rfc/rfc4055.html#section-3.1"
+    ]
+  },
+  {
+    "id": "tls-pfs",
+    "query": "How should TLS deployments limit exposure of past sessions if a server key is stolen later?",
+    "citations": [
+      "https://www.rfc-editor.org/rfc/rfc9325.html#section-7.3"
+    ]
+  },
+  {
+    "id": "tls-versions",
+    "query": "Which protocol versions should TLS implementations negotiate under BCP 195?",
+    "citations": [
+      "https://www.rfc-editor.org/rfc/rfc9325.html#section-3.1.1"
+    ]
+  },
+  {
+    "id": "tls-key-update-archive",
+    "query": "In the archived RFC 8446, how are the next application traffic secrets derived?",
+    "citations": [
+      "https://www.rfc-editor.org/rfc/rfc8446.html#section-7.2"
+    ]
+  },
+  {
+    "id": "tls-successor",
+    "query": "What is the relationship between the current TLS 1.3 specification RFC 9846 and RFC 8446?",
+    "citations": [
+      "https://www.rfc-editor.org/rfc/rfc9846.html#section-1.2"
+    ]
+  },
+  {
+    "id": "tls-replay",
+    "query": "What replay protections are required when an application accepts TLS 1.3 0-RTT data?",
+    "citations": [
+      "https://www.rfc-editor.org/rfc/rfc9846.html#section-8"
+    ]
+  }
+]

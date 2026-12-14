@@ -27,9 +27,8 @@ from .ingestion import (
     RepositoryLimitError,
     prepare_repository,
 )
-from .models import ScanReport
+from .models import REDACTED_SOURCE_EVIDENCE, ScanReport
 
-_REDACTED = "Source excerpt omitted by the local API."
 _SAFE_CONSTRAINT = re.compile(r"[A-Za-z0-9<>=!~.*+_, -]{1,128}")
 _SERIALIZERS = {
     Artifact.FINDINGS: TypeAdapter(FindingsResponse),
@@ -54,14 +53,14 @@ def _public_scan(scan: ScanReport) -> ScanReport:
     for finding in scan.findings:
         metadata = dict(finding.metadata)
         metadata.pop("subject_public_key_size_bits", None)
-        findings.append(replace(finding, evidence=_REDACTED, metadata=metadata))
+        findings.append(replace(finding, evidence=REDACTED_SOURCE_EVIDENCE, metadata=metadata))
     return replace(scan, root=".", findings=findings)
 
 
 def _assessment(scan: ScanReport) -> dict:
     result = assess_report(scan).to_dict()
     for item in result["assessments"]:
-        item["evidence"]["excerpt"] = _REDACTED
+        item["evidence"]["excerpt"] = REDACTED_SOURCE_EVIDENCE
     return result
 
 
