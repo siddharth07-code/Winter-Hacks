@@ -8,6 +8,8 @@ import { createFragmentAtlas, sampleWordmark } from "./core-type";
 
 const desktopCount = 24_800;
 const mobileCount = 8_800;
+// A steady 30 Hz callback cadence is supported. Leave room for scheduler jitter.
+const slowFrameThreshold = 1000 / 30 + 4;
 
 function samples(count: number, lines: boolean): BufferGeometry {
   const buffers = Array.from({ length: 5 }, () => new Float32Array(count * 3));
@@ -218,7 +220,7 @@ export function createCore(
       return;
     }
 
-    if (!degraded && lastRender && since > 29) slowFrames++;
+    if (!degraded && lastRender && since > slowFrameThreshold) slowFrames++;
     else slowFrames = Math.max(0, slowFrames - 1);
     if (slowFrames >= 18) {
       degraded = true;

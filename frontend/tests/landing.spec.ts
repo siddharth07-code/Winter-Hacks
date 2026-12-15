@@ -5,6 +5,7 @@ declare global {
     coreFrames: number;
     coreMorph: number[];
     coreDive: number[];
+    corePassage: { stage: number; dive: number; dolly: number }[];
     coreArrival: number;
     coreTitle: number[];
     coreGravity: number;
@@ -22,13 +23,15 @@ async function instrument(page: Page) {
     window.coreFrames = 0;
     window.coreMorph = [];
     window.coreDive = [];
+    window.corePassage = [];
     window.coreArrival = 0;
     window.coreTitle = [];
     window.coreGravity = 0;
     window.coreInkFrames = 0;
     const names = new WeakMap<WebGLUniformLocation, string>();
     const gl = WebGL2RenderingContext.prototype;
-    const { drawArrays, drawElements, uniform1f, getUniformLocation } = gl;
+    const { drawArrays, drawElements, uniform1f, uniformMatrix4fv, getUniformLocation } = gl;
+    let dolly = 0;
     gl.getUniformLocation = function (program, name) {
       const location = getUniformLocation.call(this, program, name);
       if (location) names.set(location, name);
@@ -44,12 +47,25 @@ async function instrument(page: Page) {
       if (location && names.get(location) === "uForce") window.coreGravity = value;
       return uniform1f.call(this, location, value);
     };
+    gl.uniformMatrix4fv = function (location, transpose, data, offset, length) {
+      if (location && names.get(location) === "modelViewMatrix" && "length" in data) {
+        dolly = -data[(offset ?? 0) + 14];
+      }
+      return uniformMatrix4fv.call(this, location, transpose, data, offset, length);
+    };
     gl.drawElements = function (mode, count, type, offset) {
       if (mode === this.TRIANGLES && count === 6) window.coreInkFrames++;
       return drawElements.call(this, mode, count, type, offset);
     };
     gl.drawArrays = function (mode, first, count) {
-      if (mode === this.POINTS) window.coreFrames++;
+      if (mode === this.POINTS) {
+        window.coreFrames++;
+        window.corePassage.push({
+          stage: window.coreMorph.at(-1) ?? 0,
+          dive: window.coreDive.at(-1) ?? 0,
+          dolly,
+        });
+      }
       return drawArrays.call(this, mode, first, count);
     };
   });
@@ -89,6 +105,62 @@ async function advance(page: Page, isMobile: boolean, direction = 1) {
 }
 
 test.describe("cinematic sequence", () => {
+  test("crosses the Event Horizon in both directions and can reverse at the rim", async ({ page, isMobile }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await instrument(page);
+    await page.goto("/");
+    const stage = page.locator(stageSelector);
+    const canvas = stage.locator("canvas");
+    await expect(stage).toHaveAttribute("data-scene", "webgl");
+    const original = await canvas.elementHandle();
+
+    await advance(page, isMobile);
+    await waitForShot(page, 1);
+    const forward = await page.evaluate(() => window.corePassage.slice());
+    await page.evaluate(() => { window.corePassage = []; });
+    await advance(page, isMobile, -1);
+    await waitForShot(page, 0);
+    const reverse = await page.evaluate(() => window.corePassage.slice());
+    const sample = (frames: typeof forward, at: number) =>
+      frames.reduce((closest, frame) => Math.abs(frame.stage - at) < Math.abs(closest.stage - at) ? frame : closest);
+    const checkpoints = [.22, .32, .42, .55, .57, .8];
+    await testInfo.attach("rim-samples", {
+      body: JSON.stringify({
+        forward: checkpoints.map((at) => sample(forward, at)),
+        reverse: checkpoints.map((at) => sample(reverse, at)),
+      }),
+      contentType: "application/json",
+    });
+    for (const frames of [forward, reverse]) {
+      expect(sample(frames, .22).dolly).toBeGreaterThan(sample(frames, .32).dolly);
+      expect(sample(frames, .42).dive).toBeLessThan(.36);
+      expect(sample(frames, .57).dive).toBeGreaterThan(.85);
+      expect(sample(frames, .57).dolly).toBeLessThan(4.6);
+      expect(sample(frames, .8).dive).toBeLessThan(.25);
+    }
+
+    await advance(page, isMobile);
+    const interrupted = await page.evaluate(async () => new Promise<{ index: number; value: number }>((resolve, reject) => {
+      const started = performance.now();
+      function observe() {
+        const value = window.coreMorph.at(-1) ?? 0;
+        if (value >= .52 && value < .59) {
+          const index = window.corePassage.length;
+          document.dispatchEvent(new WheelEvent("wheel", { deltaY: -115, cancelable: true }));
+          resolve({ index, value });
+        } else if (performance.now() - started < 3000) requestAnimationFrame(observe);
+        else reject(new Error("No rim frame before reversal"));
+      }
+      requestAnimationFrame(observe);
+    }));
+    await waitForShot(page, 0);
+    const recovered = await page.evaluate((index) => window.corePassage.slice(index), interrupted.index);
+    expect(Math.abs(recovered[0].stage - interrupted.value)).toBeLessThan(.12);
+    expect(recovered.some(({ dive }) => dive > .55)).toBe(true);
+    expect(recovered.at(-1)?.dive).toBeCloseTo(0, 3);
+    expect(await canvas.evaluate((node, initial) => node === initial, original)).toBe(true);
+  });
+
   test("reuses the continuous scene through interrupted transitions and the workspace handoff", async ({ page, isMobile }, testInfo) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -244,6 +316,38 @@ test("visits all five scenes in sequence", async ({ page, isMobile }, testInfo) 
     if (record) await page.screenshot({ path: testInfo.outputPath(`${chapters[shot]}.png`) });
   }
   await expect(page.getByRole("link", { name: "Open workspace" })).toBeVisible();
+});
+
+test("steady 30 Hz keeps the idle hero quality after reload and a sample audit", async ({ page, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = (callback) => window.setTimeout(() => callback(performance.now()), 34);
+    window.cancelAnimationFrame = (handle) => window.clearTimeout(handle);
+  });
+  await instrument(page);
+  await page.goto("/");
+  await page.reload();
+  const stage = page.locator(stageSelector);
+  const canvas = stage.locator("canvas");
+  const count = isMobile ? "8800" : "24800";
+  const readSize = (node: HTMLCanvasElement) => [node.width, node.height];
+  async function checkIdleQuality() {
+    await expect(stage).toHaveAttribute("data-scene", "webgl");
+    await expect(stage).toHaveAttribute("data-particles", count);
+    const backingSize = await canvas.evaluate(readSize);
+    const initialDraws = await page.evaluate(() => window.coreFrames);
+    await expect.poll(() => page.evaluate((start) => window.coreFrames - start, initialDraws))
+      .toBeGreaterThan(26);
+    await expect(stage).toHaveAttribute("data-particles", count);
+    expect(await canvas.evaluate(readSize)).toEqual(backingSize);
+    await expect(canvas).toHaveCSS("opacity", "1");
+  }
+  await checkIdleQuality();
+  await page.getByRole("link", { name: "Try a sample audit" }).press("Enter");
+  await expect(page).toHaveURL(/\/workspace\/sample$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/$/);
+  await checkIdleQuality();
 });
 
 test("a slow frame schedule reduces particle density and backing resolution", async ({ page, isMobile }) => {

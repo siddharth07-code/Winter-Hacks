@@ -12,6 +12,12 @@ const shots = [
   { name: "explore", title: "Start with your source", truck: 0, lift: -.11, dolly: 8.45, roll: 0 },
 ];
 const sceneSeconds = 3.55;
+const rimCrossing = .57;
+
+function approachRim(progress: number) {
+  // Carry a small forward drift before the steeper final approach.
+  return progress * (.12 + .88 * progress ** 3);
+}
 
 export function Experience({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
@@ -78,8 +84,9 @@ export function Experience({ children }: { children: ReactNode }) {
         .to(panels[i], { opacity: 1, duration: .56, ease: "sine.inOut" }, at + .37)
         .to(content[i], { y: 0, duration: .58, ease: "sine.out" }, at + .37);
       if (i === 1) {
-        timeline.to(camera, { truck: 0, lift: .19, dolly: 3.85, roll: -.10, dive: 1, duration: .57, ease: "power2.in" }, at)
-          .to(camera, { truck, lift, dolly, roll, dive: 0, duration: .43, ease: "power2.out" }, at + .57);
+        timeline.to(camera, { truck: 0, lift: .19, dolly: 3.85, roll: -.10, duration: rimCrossing, ease: approachRim }, at)
+          .to(camera, { dive: 1, duration: rimCrossing, ease: "power3.in" }, at)
+          .to(camera, { truck, lift, dolly, roll, dive: 0, duration: 1 - rimCrossing, ease: "power2.out" }, at + rimCrossing);
       } else {
         timeline.to(camera, { truck, lift, dolly, roll, duration: 1, ease: "sine.inOut" }, at);
       }

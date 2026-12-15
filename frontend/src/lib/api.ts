@@ -4,6 +4,7 @@ import type { components, paths } from "./api-schema";
 export type Job = components["schemas"]["JobStatus"];
 export type Artifact = components["schemas"]["Artifact"];
 export type Findings = components["schemas"]["FindingsResponse"];
+export type FindingGuidance = components["schemas"]["FindingGuidanceResponse"];
 export type Assessment = components["schemas"]["AssessmentResponse"];
 export type Graph = components["schemas"]["GraphReport"];
 export type JobState = components["schemas"]["JobState"];
@@ -85,6 +86,10 @@ export const api = {
   job: (id: string, signal?: AbortSignal) => read(client.GET("/api/v1/scans/{id}", byId(id, signal))),
   findings: (id: string, signal?: AbortSignal) =>
     read(client.GET("/api/v1/scans/{id}/findings", byId(id, signal))),
+  guidance: (id: string, findingId: string, signal?: AbortSignal) =>
+    read(client.GET("/api/v1/scans/{id}/findings/{finding_id}/guidance", {
+      params: { path: { id, finding_id: findingId } }, signal,
+    })),
   assessment: (id: string, signal?: AbortSignal) =>
     read(client.GET("/api/v1/scans/{id}/assessment", byId(id, signal))),
   graph: (id: string, signal?: AbortSignal) =>

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Experience } from "@/components/landing/experience";
 import { OrbitalCta } from "@/components/landing/orbital-cta";
 import { CorePoster } from "@/components/landing/poster";
@@ -26,7 +27,11 @@ export default function Landing() {
         <div className={`shell ${styles.heroCenter}`} data-copy="">
           <h1 id="landing-title" className={styles.title}><span data-core-wordmark="">Qyphra</span></h1>
           <p className={styles.heroDescription}>Discover. Assess. Evolve.</p>
-          <OrbitalCta href="/workspace/new" label="Start a scan" />
+          <p className={styles.heroPromise}>The quantum era awaits.</p>
+          <div className={styles.heroActions}>
+            <OrbitalCta href="/workspace/new" label="Start a scan" />
+            <Link className={styles.sampleAuditLink} href="/workspace/sample">Try a sample audit</Link>
+          </div>
         </div>
       </section>
 

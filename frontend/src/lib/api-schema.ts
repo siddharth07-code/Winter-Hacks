@@ -85,6 +85,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scans/{id}/findings/{finding_id}/guidance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Finding Guidance */
+        get: operations["finding_guidance_api_v1_scans__id__findings__finding_id__guidance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scans/{id}/assessment": {
         parameters: {
             query?: never;
@@ -414,6 +431,37 @@ export interface components {
             /** Recommendations */
             recommendations: components["schemas"]["Recommendation"][];
         };
+        /** FindingGuidanceResponse */
+        FindingGuidanceResponse: {
+            /** Finding Id */
+            finding_id: string;
+            /** File */
+            file: string;
+            /** Line */
+            line: number;
+            /** Column */
+            column: number;
+            observation: components["schemas"]["GuidanceObservation"];
+            /** Evidence Status */
+            evidence_status: string;
+            /** Evidence Reason */
+            evidence_reason: string | null;
+            /** Evidence */
+            evidence: components["schemas"]["GuidanceEvidence"][];
+            /** Conflicting Evidence */
+            conflicting_evidence: components["schemas"]["GuidanceEvidence"][];
+            /** Unknowns */
+            unknowns: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "recommendation" | "manual_review";
+            /** Reason */
+            reason: string;
+            /** Action */
+            action: string;
+        };
         /** FindingsResponse */
         FindingsResponse: {
             /** Schema Version */
@@ -475,6 +523,79 @@ export interface components {
                 [key: string]: number;
             };
             migration_plan?: components["schemas"]["MigrationPlan"] | null;
+        };
+        /** GuidanceEvidence */
+        GuidanceEvidence: {
+            /** Id */
+            id: string;
+            /** Excerpt */
+            excerpt: string;
+            /** Source Id */
+            source_id: string;
+            /** Publication */
+            publication: string;
+            /** Revision */
+            revision: string;
+            /** Status */
+            status: string;
+            /** Superseded By */
+            superseded_by: string | null;
+            /** Sha256 */
+            sha256: string;
+            /** Section Id */
+            section_id: string | null;
+            /** Heading */
+            heading: string | null;
+            /** Hierarchy */
+            hierarchy: string[];
+            /** Page Start */
+            page_start: number | null;
+            /** Page End */
+            page_end: number | null;
+            /** Citation Url */
+            citation_url: string;
+            /** Start Char */
+            start_char: number;
+            /** End Char */
+            end_char: number;
+            /** Retrieval Rank */
+            retrieval_rank?: number | null;
+            /** Evidence Rank */
+            evidence_rank?: number | null;
+            /** Supports */
+            supports: components["schemas"]["GuidanceSupport"][];
+        };
+        /** GuidanceObservation */
+        GuidanceObservation: {
+            /** Algorithm */
+            algorithm: string;
+            /** Library */
+            library: string;
+            /** Scanner Operation */
+            scanner_operation: string;
+            operation: components["schemas"]["Operation"];
+            role: components["schemas"]["EvidenceRole"];
+            /** Configured Version */
+            configured_version?: string | null;
+            /** Setting */
+            setting?: string | null;
+            /** Setting Kind */
+            setting_kind?: string | null;
+            /** Negotiated Version */
+            negotiated_version?: null;
+            /** Key Size Bits */
+            key_size_bits?: number | null;
+            /** Key Size Status */
+            key_size_status?: string | null;
+            /** Declared Key Usage */
+            declared_key_usage?: string | null;
+        };
+        /** GuidanceSupport */
+        GuidanceSupport: {
+            /** Level */
+            level: string;
+            /** Statement */
+            statement: string;
         };
         /** HealthResponse */
         HealthResponse: {
@@ -1094,6 +1215,101 @@ export interface operations {
             };
             /** @description The request could not be processed. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    finding_guidance_api_v1_scans__id__findings__finding_id__guidance_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                finding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FindingGuidanceResponse"];
+                };
+            };
+            /** @description Invalid request or empty upload. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request origin is outside the local allowlist. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unknown or evicted scan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The result is not available. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invalid request parameters or missing upload. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The local queue is at capacity. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The request could not be processed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The local standards index is unavailable. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

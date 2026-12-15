@@ -1,12 +1,13 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { skipToken, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { api, ApiError, errorMessage, type Assessment, type Findings, type Graph } from "@/lib/api";
+import { api, ApiError, errorMessage, type Assessment, type FindingGuidance, type Findings, type Graph } from "@/lib/api";
 import type { ReportView } from "@/lib/views";
 import { assessmentTitle, CertificateParameters } from "./certificate-assessment";
+import { FindingGuidanceDetails, GuidanceDialog } from "./standards-guidance";
 import { Notice, StatLine, Tag } from "./ui";
 
 const RiskChart = dynamic(() => import("./risk-chart").then((module) => module.RiskChart), { ssr: false });
@@ -50,13 +51,51 @@ function ReportDiagnostics({ errors }: { errors: string[] }) {
   </details>;
 }
 
-function FindingReport({ data }: { data: Findings }) {
+const compactFindingsQuery = "(max-width: 760px)";
+const compactFindings = () => window.matchMedia(compactFindingsQuery).matches;
+function subscribeToFindingsLayout(notify: () => void) {
+  const layout = window.matchMedia(compactFindingsQuery);
+  layout.addEventListener("change", notify);
+  return () => layout.removeEventListener("change", notify);
+}
+
+type FindingReportProps = { data: Findings } & (
+  { id: string; sample?: never } |
+  { id?: never; sample: { selectedId: string; guidance: FindingGuidance[] } }
+);
+
+export function FindingReport({ data, id, sample }: FindingReportProps) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>(sample?.selectedId ?? null);
+  const [dialogOpen, setDialogOpen] = useState(!!sample);
+  const compact = useSyncExternalStore(subscribeToFindingsLayout, compactFindings, () => false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  const detailsId = useId();
+  const dialogTitleId = useId();
+  useEffect(() => {
+    const panel = dialog.current;
+    if (!panel) return;
+    if (compact && dialogOpen && !panel.open) panel.showModal();
+    if (!compact && panel.open) panel.close();
+  }, [compact, dialogOpen]);
+
   const needle = search.trim().toLowerCase();
   const filtered = data.findings.filter((item) =>
     [item.algorithm, item.file, item.operation, item.finding_id].some((value) => value.toLowerCase().includes(needle)));
   const visible = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const selected = visible.find((item) => item.finding_id === selectedId);
+  const guidance = useQuery({
+    queryKey: ["report", id, "guidance", selected?.finding_id],
+    queryFn: id && selected ? ({ signal }) => api.guidance(id, selected.finding_id, signal) : skipToken,
+    enabled: !sample && !!selected && (!compact || dialogOpen),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const bundledGuidance = sample?.guidance.find((item) => item.finding_id === selected?.finding_id);
+  const details = selected && <FindingGuidanceDetails key={selected.finding_id} finding={selected}
+    query={sample ? undefined : guidance} bundledGuidance={bundledGuidance} />;
   return (
     <section aria-label="Findings report">
       <StatLine values={[["Findings", data.summary.findings], ["Scanned files", data.summary.scanned_files], ["Skipped files", data.summary.skipped_files]]} />
@@ -68,19 +107,40 @@ function FindingReport({ data }: { data: Findings }) {
             onChange={(event) => { setSearch(event.target.value); setPage(0); }} />
         </div>
         {visible.length === 0 ? <Notice title="No matching findings">Try a different algorithm, path, or operation.</Notice> :
-          <div className="table-wrap" role="region" aria-label="Findings table" tabIndex={0}>
-            <table><thead><tr><th>Algorithm</th><th>Operation</th><th>Source</th><th>Risk</th></tr></thead>
-              <tbody>{visible.map((item) => <tr key={item.finding_id}>
-                <td><strong>{item.algorithm}</strong><small className="mono">{item.finding_id}</small></td>
-                <td>{item.operation.replaceAll("_", " ")}<small>{item.library}</small></td>
-                <td className="path-cell"><span className="mono">{item.file}:{item.line}:{item.column}</span>
-                  {item.evidence && <details className="finding-evidence"><summary>Source evidence</summary><pre>{item.evidence}</pre></details>}
-                </td>
-                <td><Tag label={item.risk} /></td>
-              </tr>)}</tbody>
-            </table>
+          <div className="findings-split">
+            <div>
+              <ul className="findings-list" aria-label="Findings">
+                {visible.map((item) => <li key={item.finding_id} data-finding-id={item.finding_id}>
+                  <button type="button" className="findings-row"
+                    ref={item.finding_id === selected?.finding_id ? selectedRow : undefined}
+                    aria-current={item.finding_id === selected?.finding_id ? "true" : undefined}
+                    aria-haspopup={compact ? "dialog" : undefined}
+                    aria-controls={compact ? undefined : detailsId}
+                    onClick={() => {
+                      setSelectedId(item.finding_id);
+                      if (compact) setDialogOpen(true);
+                    }}>
+                    <span className="findings-row-summary">
+                      <strong>{item.algorithm}</strong>
+                      <span>{item.operation.replaceAll("_", " ")}</span>
+                      <span className="mono">{item.file}:{item.line}:{item.column}</span>
+                    </span>
+                    <Tag label={item.risk} />
+                  </button>
+                </li>)}
+              </ul>
+              <Pagination count={filtered.length} page={page} setPage={setPage} />
+            </div>
+            {!compact && <aside className="findings-pane" id={detailsId} aria-label="Finding details">
+              {details || <p>Select a finding to view standards guidance.</p>}
+            </aside>}
           </div>}
-        <Pagination count={filtered.length} page={page} setPage={setPage} />
+        <GuidanceDialog dialog={dialog} titleId={dialogTitleId} sample={!!sample} onClose={() => {
+          setDialogOpen(false);
+          selectedRow.current?.focus();
+        }}>
+          {compact && dialogOpen && details}
+        </GuidanceDialog>
       </>}
     </section>
   );
@@ -366,7 +426,7 @@ function MigrationReport({ data }: { data: Graph }) {
 
 function FindingsView({ id }: { id: string }) {
   const query = useQuery({ queryKey: ["report", id, "findings"], queryFn: ({ signal }) => api.findings(id, signal) });
-  return <LoadingReport query={query}>{(data) => <FindingReport data={data} />}</LoadingReport>;
+  return <LoadingReport query={query}>{(data) => <FindingReport data={data} id={id} />}</LoadingReport>;
 }
 
 function AssessmentView({ id }: { id: string }) {
