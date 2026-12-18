@@ -2,18 +2,22 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, FileArchive, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
-import { api, ApiError, errorMessage, validScanId } from "@/lib/api";
+import { api, ApiError, errorMessage, validScanId, type Job } from "@/lib/api";
+import { authSessionVersion, authSubject, useAuth } from "@/lib/auth-client";
 import { jobKey, rememberScan, useJob, useRecentScans } from "@/lib/jobs";
 import { Notice, Tag } from "./ui";
 
+const historyKey = (subject: string | null) => ["scan-history", subject];
+
 function RecentScan({ id }: { id: string }) {
-  const job = useJob(id);
-  const state = job.isError
-    ? (job.error instanceof ApiError && job.error.status === 404 ? "Expired" : "Unavailable")
-    : (job.data?.state ?? "Checking");
+  const { query: job } = useJob(id);
+  return <ScanHistoryRow id={id} state={job.isError ? "Unavailable" : (job.data?.state ?? "Checking")} />;
+}
+
+function ScanHistoryRow({ id, state }: { id: string; state: string }) {
   return (
     <li>
       <Link href={`/workspace/scans/${id}`} className="run-row">
@@ -25,6 +29,20 @@ function RecentScan({ id }: { id: string }) {
 
 export function Workspace() {
   const recent = useRecentScans();
+  const subject = useAuth().session?.subject ?? null;
+  const history = useInfiniteQuery({
+    queryKey: historyKey(subject),
+    queryFn: ({ pageParam, signal }) => api.scanHistory(pageParam, signal),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    enabled: Boolean(subject),
+    staleTime: 30_000,
+  });
+  const persistent = history.data?.pages[0]?.persistent;
+  const scans = Array.from(
+    new Map<string, Job>(history.data?.pages.flatMap((page) =>
+      page.scans.map((scan) => [scan.id, scan] as const))).values(),
+  ).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || a.id.localeCompare(b.id));
   const health = useQuery({ queryKey: ["health"], queryFn: ({ signal }) => api.health(signal) });
   const [id, setId] = useState("");
   const [invalid, setInvalid] = useState(false);
@@ -50,9 +68,21 @@ export function Workspace() {
       <div className="workspace-grid observatory-ledger">
         <aside className="workspace-tools" aria-label="Scan history">
         <section>
-          <div className="section-heading"><h2>Recent scans</h2><span>This session</span></div>
-          {recent.length ? <ul className="run-list">{recent.map((item) => <RecentScan key={item} id={item} />)}</ul> :
-            <p className="recent-empty">No scans in this session.</p>}
+          <div className="section-heading"><h2>{persistent ? "Scan history" : "Recent scans"}</h2><span>{persistent ? "Account" : "This session"}</span></div>
+          {history.isError && !history.data ? <p role="alert">Could not load scan history. <button type="button" onClick={() => void history.refetch()}>Retry</button></p> :
+            history.isPending ? <p role="status">Loading scans…</p> :
+            persistent ? <>
+              {scans.length > 0 ? <ul className="run-list">{scans.map((scan) =>
+                scan.state === "queued" || scan.state === "running"
+                  ? <RecentScan key={scan.id} id={scan.id} />
+                  : <ScanHistoryRow key={scan.id} id={scan.id} state={scan.state} />,
+              )}</ul> : <p className="recent-empty">{history.hasNextPage ? "No visible scans on the loaded pages." : "No scans in this account."}</p>}
+              {history.hasNextPage && <button className="button button-secondary" type="button"
+                disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>
+                {history.isFetchNextPageError ? "Retry loading scans" : "Load more scans"}
+              </button>}
+            </> : recent.length ? <ul className="run-list">{recent.map((item) => <RecentScan key={item} id={item} />)}</ul> :
+              <p className="recent-empty">No scans in this session.</p>}
         </section>
           <details className="tool-section">
             <summary>Open a scan by ID</summary>
@@ -91,23 +121,33 @@ function RepositoryIntake() {
   const dragDepth = useRef(0);
   const [progress, setProgress] = useState<number | null>(0);
   const activeUpload = useRef<AbortController | null>(null);
+  const idempotencyKey = useRef<string | null>(null);
   useEffect(() => () => activeUpload.current?.abort(), []);
-  const limits = useQuery({ queryKey: ["upload-limits"], queryFn: ({ signal }) => api.uploadLimits(signal) });
+  const limits = useQuery({ queryKey: ["upload-limits", authSubject()], queryFn: ({ signal }) => api.uploadLimits(signal) });
   const upload = useMutation({
-    mutationFn: ({ file, signal }: { file: File; signal: AbortSignal }) => api.submit(file, setProgress, signal),
-    onSuccess: (job) => {
+    mutationFn: ({ file, signal, key }: { file: File; signal: AbortSignal; key: string; subject: string; version: number }) =>
+      api.submit(file, setProgress, signal, key),
+    onSuccess: (job, { subject, version }) => {
+      if (subject !== authSubject() || version !== authSessionVersion()) return;
+      idempotencyKey.current = null;
       rememberScan(job.id);
+      void queryClient.invalidateQueries({ queryKey: historyKey(subject) });
       queryClient.setQueryData(jobKey(job.id), job);
       router.push(`/workspace/scans/${job.id}`);
     },
     onError: (error) => {
-      if (error instanceof ApiError && error.status === 413) void limits.refetch();
+      if (error instanceof ApiError) {
+        if (error.status === 413) void limits.refetch();
+        if (![0, 401, 408, 429, 503].includes(error.status)) idempotencyKey.current = null;
+      }
     },
     onSettled: () => { activeUpload.current = null; },
   });
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    const subject = authSubject();
+    if (!subject) return;
     if (activeUpload.current || upload.isPending || upload.isSuccess) return;
     if (!file || !/\.zip$/i.test(file.name) || file.size === 0) {
       setValidation("Choose a non-empty ZIP archive.");
@@ -125,12 +165,20 @@ function RepositoryIntake() {
     setProgress(0);
     const controller = new AbortController();
     activeUpload.current = controller;
-    upload.mutate({ file, signal: controller.signal });
+    if (!idempotencyKey.current) idempotencyKey.current = crypto.randomUUID();
+    upload.mutate({
+      file,
+      signal: controller.signal,
+      key: idempotencyKey.current,
+      subject,
+      version: authSessionVersion(),
+    });
   }
 
   function choose(archive: File | null) {
     setFile(archive);
     setValidation("");
+    idempotencyKey.current = null;
     upload.reset();
   }
 

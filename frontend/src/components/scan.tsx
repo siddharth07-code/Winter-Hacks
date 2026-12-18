@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download } from "lucide-react";
-import { api, ApiError, errorMessage, validScanId, type Job } from "@/lib/api";
-import { inProgress, useJob } from "@/lib/jobs";
+import { api, errorMessage, validScanId, type Job } from "@/lib/api";
+import { authSessionVersion, authSubject } from "@/lib/auth-client";
+import { inProgress, scanReportOptions, useJob } from "@/lib/jobs";
 import { reportArtifacts, reportLabels, reportViews, type ReportView } from "@/lib/views";
 import { useReportArrival } from "./observatory/intake-visual";
 import { Reports } from "./reports";
@@ -18,9 +19,11 @@ const descriptions: Record<ReportView, string> = {
 };
 
 function CbomDownload({ id }: { id: string }) {
+  const queryClient = useQueryClient();
   const download = useMutation({
-    mutationFn: () => api.cbom(id),
-    onSuccess: (cbom) => {
+    mutationFn: () => queryClient.fetchQuery(scanReportOptions(id, "cbom", api.cbom)),
+    onSuccess: (cbom, { subject, version }: { subject: string | null; version: number }) => {
+      if (!subject || subject !== authSubject() || version !== authSessionVersion()) return;
       const url = URL.createObjectURL(new Blob([JSON.stringify(cbom, null, 2)], { type: "application/json" }));
       const link = document.createElement("a");
       link.href = url;
@@ -33,7 +36,8 @@ function CbomDownload({ id }: { id: string }) {
   });
   return (
     <div>
-      <button className="button button-secondary" disabled={download.isPending} onClick={() => download.mutate()}>
+      <button className="button button-secondary" disabled={download.isPending}
+        onClick={() => download.mutate({ subject: authSubject(), version: authSessionVersion() })}>
         <Download size={16} aria-hidden="true" /> {download.isPending ? "Downloading…" : "Download CBOM"}
       </button>
       {download.isError && <p role="alert" className="field-error">{errorMessage(download.error)}</p>}
@@ -46,7 +50,7 @@ function JobNotice({ job }: { job: Job }) {
     return (
       <div role="status">
         <Notice title={job.state === "queued" ? "Scan queued" : "Scan running"}>
-          {job.state === "queued" ? "Your archive is waiting for a local worker." : "Qyphra is analyzing the archive."} This page refreshes automatically.
+          {job.state === "queued" ? "Your archive is waiting for a scan worker." : "Qyphra is analyzing the archive."} This page refreshes automatically.
         </Notice>
       </div>
     );
@@ -82,11 +86,10 @@ function Overview({ job }: { job: Job }) {
 }
 
 export function Scan({ id, view }: { id: string; view: ReportView | "overview" }) {
-  const job = useJob(id);
+  const { query: job, expired: isExpired } = useJob(id);
   const valid = validScanId(id);
   const base = `/workspace/scans/${id}`;
   const title = view === "overview" ? "Scan overview" : reportLabels[view];
-  const isExpired = job.error instanceof ApiError && job.error.status === 404;
   const data = job.data;
   const artifacts = data?.available_results ?? [];
 
@@ -98,15 +101,15 @@ export function Scan({ id, view }: { id: string; view: ReportView | "overview" }
           {valid && <p className="mono scan-id">{id}</p>}
           {view !== "overview" && <p>{descriptions[view]}</p>}
         </div>
-        {data && !job.isError && <div className="scan-actions">
+        {data && !job.isError && !isExpired && <div className="scan-actions">
           <p role="status"><Tag label={data.state} /></p>
           {artifacts.includes("cbom") && <CbomDownload id={id} />}
         </div>}
       </header>
       {!valid ? <Notice title="Invalid scan ID" tone="error" action={<NewScanLink />}>Open a scan using the complete UUID.</Notice> :
-        job.isError ? (
+        isExpired || job.isError ? (
           <Notice title={isExpired ? "Scan expired or unavailable" : "Could not load scan"} tone="error"
-            action={isExpired ? <NewScanLink /> : <button className="button button-secondary" onClick={() => void job.refetch()}>Retry status</button>}>
+            action={isExpired ? <NewScanLink /> : <button className="button button-secondary" onClick={() => void job.refetch({ cancelRefetch: false })}>Retry status</button>}>
             {isExpired ? "The local API may have restarted or evicted this scan. Submit the archive again to regenerate its reports." : errorMessage(job.error)}
           </Notice>
         ) : !data ? <p className="loading-state" role="status">Loading scan status…</p> : <>

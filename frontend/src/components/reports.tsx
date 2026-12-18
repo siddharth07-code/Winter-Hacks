@@ -1,11 +1,12 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { skipToken, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api, ApiError, errorMessage, type Assessment, type FindingGuidance, type Findings, type Graph } from "@/lib/api";
 import type { ReportView } from "@/lib/views";
+import { scanReportOptions } from "@/lib/jobs";
 import { assessmentTitle, CertificateParameters } from "./certificate-assessment";
 import { FindingGuidanceDetails, GuidanceDialog } from "./standards-guidance";
 import { Notice, StatLine, Tag } from "./ui";
@@ -17,13 +18,20 @@ const DependencyUniverse = dynamic(() => import("./observatory/dependency-univer
 });
 const PAGE_SIZE = 15;
 
+function isTestSource(path: string) {
+  const segments = path.toLowerCase().split("/");
+  const filename = segments.pop() ?? "";
+  return segments.some((segment) => /^(?:tests?|fixtures?|__tests__|__fixtures__|testdata|specs?)$/.test(segment)) ||
+    /(?:^test_|_test\.[^.]+$|\.(?:spec|test)\.[^.]+$)/.test(filename);
+}
+
 function LoadingReport<T>({ query, children }: { query: UseQueryResult<T>; children: (data: T) => ReactNode }) {
   if (query.isPending) return <p role="status" className="loading-state">Loading report…</p>;
   if (query.isError) {
     const expired = query.error instanceof ApiError && query.error.status === 404;
     const unavailable = query.error instanceof ApiError && query.error.status === 409;
     return <Notice title={expired ? "Scan expired" : unavailable ? "Report unavailable" : "Could not load report"}
-      tone="error" action={!expired && <button className="button button-secondary" onClick={() => void query.refetch()}>Retry report</button>}>
+      tone="error" action={!expired && <button className="button button-secondary" onClick={() => void query.refetch({ cancelRefetch: false })}>Retry report</button>}>
       {errorMessage(query.error)}
     </Notice>;
   }
@@ -87,9 +95,9 @@ export function FindingReport({ data, id, sample }: FindingReportProps) {
   const visible = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const selected = visible.find((item) => item.finding_id === selectedId);
   const guidance = useQuery({
-    queryKey: ["report", id, "guidance", selected?.finding_id],
-    queryFn: id && selected ? ({ signal }) => api.guidance(id, selected.finding_id, signal) : skipToken,
+    ...scanReportOptions(id ?? "", "guidance", (scanId) => api.guidance(scanId, selected?.finding_id ?? ""), selected?.finding_id ?? ""),
     enabled: !sample && !!selected && (!compact || dialogOpen),
+    staleTime: 60_000,
     retry: false,
     refetchOnWindowFocus: false,
   });
@@ -121,9 +129,15 @@ export function FindingReport({ data, id, sample }: FindingReportProps) {
                       if (compact) setDialogOpen(true);
                     }}>
                     <span className="findings-row-summary">
-                      <strong>{item.algorithm}</strong>
-                      <span>{item.operation.replaceAll("_", " ")}</span>
-                      <span className="mono">{item.file}:{item.line}:{item.column}</span>
+                      <span className="findings-row-identity">
+                        <strong>{item.algorithm}</strong>{" "}
+                        {item.metadata?.source_operation === "createHmac" ?
+                          "keyed authentication" : item.operation.replaceAll("_", " ")}
+                      </span>
+                      <span className="findings-row-location">
+                        <span className="mono">{item.file}:{item.line}:{item.column}</span>
+                        {isTestSource(item.file) && <span className="finding-test-source">Test / fixture</span>}
+                      </span>
                     </span>
                     <Tag label={item.risk} />
                   </button>
@@ -131,7 +145,7 @@ export function FindingReport({ data, id, sample }: FindingReportProps) {
               </ul>
               <Pagination count={filtered.length} page={page} setPage={setPage} />
             </div>
-            {!compact && <aside className="findings-pane" id={detailsId} aria-label="Finding details">
+            {!compact && <aside className="findings-pane" id={detailsId} aria-label="Finding details" tabIndex={0}>
               {details || <p>Select a finding to view standards guidance.</p>}
             </aside>}
           </div>}
@@ -198,13 +212,13 @@ function AssessmentReport({ data }: { data: Assessment }) {
   );
 }
 
-function DependencyReport({ data, assessment, findings, id }: { data: Graph; assessment?: Assessment; findings?: Findings; id: string }) {
+function DependencyReport({ data, assessment, hasFindings, id }: { data: Graph; assessment?: Assessment; hasFindings: boolean; id: string }) {
   const [page, setPage] = useState(0);
   const names = new Map(data.nodes.map((node) => [node.id, node.data.label]));
   const edges = data.edges.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   return (
     <section aria-label="Dependency report">
-      {data.nodes.length > 0 ? <DependencyUniverse graph={data} assessment={assessment} findings={findings} id={id} /> :
+      {data.nodes.length > 0 ? <DependencyUniverse graph={data} assessment={assessment} hasFindings={hasFindings} id={id} /> :
         <Notice title="No graph nodes">The analyzed archive did not produce a dependency graph.</Notice>}
       <StatLine values={[["Nodes", data.nodes.length], ["Relationships", data.edges.length], ["Cyclic components", data.strongly_connected_components.filter((item) => item.cyclic).length]]} />
       <ReportDiagnostics errors={data.errors} />
@@ -425,27 +439,24 @@ function MigrationReport({ data }: { data: Graph }) {
 }
 
 function FindingsView({ id }: { id: string }) {
-  const query = useQuery({ queryKey: ["report", id, "findings"], queryFn: ({ signal }) => api.findings(id, signal) });
+  const query = useQuery(scanReportOptions(id, "findings", api.findings));
   return <LoadingReport query={query}>{(data) => <FindingReport data={data} id={id} />}</LoadingReport>;
 }
 
 function AssessmentView({ id }: { id: string }) {
-  const query = useQuery({ queryKey: ["report", id, "assessment"], queryFn: ({ signal }) => api.assessment(id, signal) });
+  const query = useQuery(scanReportOptions(id, "assessment", api.assessment));
   return <LoadingReport query={query}>{(data) => <AssessmentReport data={data} />}</LoadingReport>;
 }
 
 function GraphView({ id, migration, artifacts }: { id: string; migration: boolean; artifacts: readonly string[] }) {
-  const query = useQuery({ queryKey: ["report", id, "graph"], queryFn: ({ signal }) => api.graph(id, signal) });
+  const query = useQuery(scanReportOptions(id, "graph", api.graph));
   const assessment = useQuery({
-    queryKey: ["report", id, "assessment"], queryFn: ({ signal }) => api.assessment(id, signal),
-    enabled: !migration && artifacts.includes("assessment"),
-  });
-  const findings = useQuery({
-    queryKey: ["report", id, "findings"], queryFn: ({ signal }) => api.findings(id, signal),
-    enabled: !migration && artifacts.includes("findings"),
+    ...scanReportOptions(id, "assessment", api.assessment),
+    enabled: !migration && artifacts.includes("assessment") &&
+      !!query.data?.nodes.some((node) => node.type === "risk_assessment"),
   });
   return <LoadingReport query={query}>{(data) => migration ? <MigrationReport data={data} />
-    : <DependencyReport data={data} assessment={assessment.data} findings={findings.data} id={id} />}</LoadingReport>;
+    : <DependencyReport data={data} assessment={assessment.data} hasFindings={artifacts.includes("findings")} id={id} />}</LoadingReport>;
 }
 
 export function Reports({ id, view, artifacts }: { id: string; view: ReportView; artifacts: readonly string[] }) {

@@ -16,28 +16,60 @@ npm ci
 npm run dev
 ```
 
-Open `http://127.0.0.1:6001`. The frontend uses
-`http://127.0.0.1:8000` by default. If the API address differs, copy
-`.env.example` to `.env.local` and set `NEXT_PUBLIC_QYPHRA_API_URL` to the API
-origin. Restart development or rebuild production after changing it. If the
-frontend origin changes, include that exact loopback origin in
-`QYPHRA_API_CORS_ORIGINS` when starting the API.
+Open `http://localhost:6001/` to match the configured authentication origin. The frontend uses `http://127.0.0.1:8000` for the API by
+default. Configure both processes with the repository root `.env`. If the API
+runs on another port, set `NEXT_PUBLIC_QYPHRA_API_URL` there and restart
+development or rebuild production. Keep the frontend origin in
+`QYPHRA_API_CORS_ORIGINS`.
 
-If port 8000 is occupied, start Uvicorn on a free loopback port such as
-8001 and set `NEXT_PUBLIC_QYPHRA_API_URL=http://127.0.0.1:8001` in
-`frontend/.env.local`. Restart the frontend after editing the file.
+### Cognito sign-in
+
+The root `.env` supplies `COGNITO_REGION`, `COGNITO_USER_POOL_ID`,
+`COGNITO_APP_CLIENT_ID` and `NEXT_PUBLIC_COGNITO_REDIRECT_URI`. The last value
+selects the exact trusted origin, including the port, with path `/`.
+Hosted UI domains, callback grants and OAuth scopes aren't used for password login.
+
+Verify the public client has no secret and allows `ALLOW_USER_PASSWORD_AUTH`.
+The pool must accept email as the sign-in identifier, allow self-service sign-up,
+support email verification and recovery, and require no additional attributes.
+Enable token revocation for remote sign-out. Additional challenges (including
+MFA and temporary passwords) fail closed. Do not disable required security
+controls to bypass a challenge. Remembered-device flows aren't implemented.
+
+The Next.js server receives passwords and codes transiently via same-origin
+JSON POSTs, calls Cognito's regional API and verifies both signed tokens.
+Use HTTPS outside localhost. Disable body, cookie and authorization logging
+throughout the request path. Rate-limit authentication and email delivery
+before public exposure. The browser retains HttpOnly session cookies (Secure
+on HTTPS) and holds a short-lived access token in memory for FastAPI requests.
+Session restoration uses GetTokensFromRefreshToken. Sign-out clears local
+cookies and private state and attempts remote refresh-token revocation.
+Already issued access tokens may remain valid until expiry.
 
 ## Routes and data
 
 - `/` introduces Qyphra and links to the workspace.
+- `/login` handles sign-in, registration, confirmation and password recovery.
+  Legacy `/gateway` links redirect here. Authenticated users continue to their workspace.
 - `/workspace` lists recent scan IDs in the current browser session and
   opens existing scans by UUID. **New scan** in the sidebar opens intake.
 - `/workspace/new` shows live API limits, uploads one ZIP, and displays
   transfer progress. The default compressed ZIP limit is 100 MiB. See the
   [API configuration guide](api.md) for extraction limits and overrides.
+- `/workspace/sample` is the read-only sample audit linked from the landing
+  page. It shows bundled public findings in the same Findings layout and
+  opens the obsolete TLS guidance first. Opening the sample needs no API
+  server, upload, or local corpus.
 - `/workspace/scans/{id}` polls the API while a scan is queued or running and
   lists available reports. It provides a CycloneDX download when available.
 - `/workspace/scans/{id}/findings` lists and filters source findings.
+  Select a finding to look up its recommendation,
+  review reason, and citations in the API server's local standards corpus.
+  A lookup failure leaves the findings available and can be retried in place.
+  Desktop keeps the selected finding's details in a sticky, scrollable pane.
+  Mobile opens the same content in a dialog. Source paths with common test
+  or fixture conventions are labeled and remain in the results and counts.
+  The Source evidence disclosure highlights the redacted structure when present.
 - `/workspace/scans/{id}/assessment` shows urgency, risk, and recommendations.
 - `/workspace/scans/{id}/dependencies` opens the Dependency Explorer,
   with a dependency map, keyboard-accessible list, and source evidence.
@@ -47,10 +79,64 @@ If port 8000 is occupied, start Uvicorn on a free loopback port such as
   Expand **Structural context** for prerequisites, consumers, and import
   evidence. **Complete structural ordering** includes every analyzed module.
 
-The browser stores up to five recent scan IDs in session storage. It loads
-statuses and reports directly from the local API. Partial jobs retain their
-available reports. The API can evict jobs or lose them on restart, so save
+The browser stores up to five recent scan IDs in session storage. A definitive
+`scan_not_found` response removes the ID from history and remembers it for the
+session, up to 32 unavailable IDs. A bookmarked unavailable scan still shows
+the expired state. The API can evict jobs or lose them on restart, so save
 CBOM files you want to retain.
+
+Status polls every 1.2 seconds for queued or running scans. Terminal
+statuses can be reused for five minutes on navigation. Completed report
+payloads are reused by scan ID and discarded five minutes after their
+last observer leaves. Browser reload starts with a fresh report cache.
+Cached results can remain visible after an eviction or restart until a
+reload, stale status check on navigation, or uncached report request.
+Focus and reconnect can recover active status, while report errors offer
+an explicit retry. Graph views fetch assessment details for risk
+annotations, and raw findings load when a selected source record needs
+them. CBOM downloads and standards guidance load on demand. Guidance
+is eligible for refresh on a later selection after one minute.
+
+#### Browser request audit
+
+The same desktop Chromium script exercised a completed synthetic scan,
+seven report-tab changes, visibility and reconnect events, and 2.7 seconds
+of idle workspace history. It counted browser GET attempts to scan status,
+findings, assessment, and graph. The test excludes the upload, standalone
+health calls, and backend fixture setup.
+
+| Scenario | Before | After | Reduction |
+| --- | ---: | ---: | ---: |
+| Completed scan status | 20 | 1 | 95.0% |
+| Findings | 9 | 1 | 88.9% |
+| Assessment | 9 | 1 | 88.9% |
+| Graph | 7 | 1 | 85.7% |
+| Completed scan total | 45 | 4 | 91.1% |
+| Visits to a missing scan ID | 9 | 1 | 88.9% |
+
+The tab sequence used 38 requests before and four after. Focus and reconnect
+added four requests before, and opening idle history plus its focus and
+reconnect events added three. Both phases added zero requests after the change.
+Development remounts previously aborted some requests in flight and started
+replacements. Reports now share the same in-flight GET per scan and artifact.
+
+### Regenerating the sample audit
+
+Run from the repository root with the cached standards corpus and a current
+index. To build an index for an existing cache, run
+`uv run --locked qyphra corpus index`.
+
+```bash
+uv run --locked python frontend/scripts/generate-sample-audit.py
+```
+
+The script archives the synthetic repository in
+`frontend/fixtures/sample-audit`, scans it through the API worker, and runs
+the guidance engine on the worker's redacted findings. It writes
+`frontend/src/app/workspace/sample/audit-data.ts`. The fixture is outside
+the served frontend assets. The generated bundle contains only the public
+findings and their guidance. Use `--corpus PATH` for a separate cached
+index. The findings timestamp records when the sample was regenerated.
 
 ### Exploring the Dependency Explorer
 

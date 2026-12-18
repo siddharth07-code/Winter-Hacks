@@ -1,9 +1,11 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { useQuery } from "@tanstack/react-query";
 import { useDeferredValue, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowDownRight, ArrowLeft, ArrowRight, ChevronRight, Crosshair, Expand, Focus, List, Minimize, Search } from "lucide-react";
-import type { Assessment, Findings, Graph } from "@/lib/api";
+import { api, type Assessment, type Graph } from "@/lib/api";
+import { scanReportOptions } from "@/lib/jobs";
 import { assetMap, clusterItem, repositoryAtlas, scopedMap, scopedRelationships, type Level, type Route } from "./atlas-model";
 import { assessmentContexts, explorationOrder, indexGraph, kindLabels, nodeRisk, projectGraph, structuralImpact, visibleNetwork, type NodeKind } from "./graph-data";
 import { Inspector, RelationshipProvenance } from "./inspector";
@@ -32,8 +34,8 @@ function PageControls({ page, count, onPage, label }: { page: number; count: num
   </nav>;
 }
 
-export function DependencyUniverse({ graph, assessment, findings, id }: {
-  graph: Graph; assessment?: Assessment; findings?: Findings; id: string;
+export function DependencyUniverse({ graph, assessment, hasFindings, id }: {
+  graph: Graph; assessment?: Assessment; hasFindings: boolean; id: string;
 }) {
   const compact = useSyncExternalStore(subscribe, () => matchMedia(screen).matches, () => false);
   const [level, setLevel] = useState<Level>("repository");
@@ -65,7 +67,6 @@ export function DependencyUniverse({ graph, assessment, findings, id }: {
   const allEdges = useMemo(() => new Map(projection.edges.map((edge) => [edge.id, edge])), [projection]);
   const orderedNetwork = useMemo(() => spaceOpened ? explorationOrder(projection, index) : [], [projection, index, spaceOpened]);
   const contexts = useMemo(() => assessmentContexts(projection, assessment), [projection, assessment]);
-  const findingsById = useMemo(() => new Map(findings?.findings.map((value) => [value.finding_id, value])), [findings]);
   const stepsByModule = useMemo(() => new Map(graph.migration_order.flatMap((step) =>
     step.modules.map((module) => [module, step] as const))), [graph]);
   const needle = useDeferredValue(query.trim().toLowerCase());
@@ -77,6 +78,11 @@ export function DependencyUniverse({ graph, assessment, findings, id }: {
     .filter(({ node, text }) => (!kind || node.type === kind) && text.includes(needle)).map(({ node }) => node) : [],
     [needle, kind, searchable]);
   const focused = index.nodes.get(focus);
+  const { data: findings } = useQuery({
+    ...scanReportOptions(id, "findings", api.findings),
+    enabled: hasFindings && open && !!focused?.data.finding_id,
+  });
+  const findingsById = useMemo(() => new Map(findings?.findings.map((value) => [value.finding_id, value])), [findings]);
   const impact = useMemo(() => focused ? structuralImpact(index, focused) : undefined, [index, focused]);
   const step = impact?.seed_modules.map((module) => stepsByModule.get(module)).find(Boolean);
   const matchingAssessments = contexts.get(focus) ?? [];

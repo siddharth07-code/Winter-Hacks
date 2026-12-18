@@ -275,16 +275,22 @@ body:has(.observatory) > main { min-height: 100svh; }
 .findings-list { border: 1px solid var(--line); }
 .findings-list li + li { border-top: 1px solid var(--line); }
 .findings-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .5rem;
-  width: 100%; min-height: 44px; padding: .55rem .65rem; border-inline-start: 2px solid transparent;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem;
+  width: 100%; min-height: 44px; padding: .25rem .65rem; border-inline-start: 2px solid transparent;
   text-align: left;
 }
 .findings-row:hover { background: var(--surface); }
 .findings-row[aria-current="true"] { border-inline-start-color: #9bd8bf; background: var(--surface-raised); }
 .findings-row:focus-visible { outline-offset: -4px; }
-.findings-row-summary { display: grid; gap: .08rem; min-width: 0; overflow-wrap: anywhere; }
+.findings-row-summary { display: grid; min-width: 0; overflow-wrap: anywhere; }
 .findings-row-summary span { font-size: .76rem; color: var(--muted); }
+.findings-row-identity { line-height: 1.35; }
+.findings-row-identity strong { margin-inline-end: .28rem; color: var(--ink); font-size: .9rem; }
+.findings-row-location { display: flex; flex-wrap: wrap; gap: 0 .55rem; min-width: 0; line-height: 1.35; }
+.findings-row-location .finding-test-source { color: var(--accent); }
 .findings-pane {
+  position: sticky; top: .75rem; max-height: calc(100dvh - 1.5rem);
+  overflow-y: auto; scrollbar-gutter: stable;
   padding: clamp(.8rem, 2vw, 1.2rem); border: 1px solid var(--line);
   background: var(--surface); overflow-wrap: anywhere;
 }
@@ -309,6 +315,8 @@ body:has(.observatory) > main { min-height: 100svh; }
 .guidance-content h3 { font-size: clamp(1.18rem, 4vw, 1.5rem); line-height: 1.25; font-weight: 650; }
 .guidance-status, .guidance-reason, .guidance-context { color: var(--muted); font-size: .85rem; }
 .guidance-status { margin-bottom: .25rem; }
+.guidance-identity { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-top: .3rem; font-size: .84rem; }
+.guidance-severity { color: var(--muted); font-size: .76rem; }
 .guidance-reason { margin-top: .3rem; }
 .guidance-context { display: grid; gap: .3rem; }
 .guidance-context :is(strong, h4) { color: var(--ink); font-weight: 600; }
@@ -327,4 +335,7 @@ body:has(.observatory) > main { min-height: 100svh; }
 .guidance-citation dt { font-weight: 600; }
 .guidance-citation dd { color: var(--muted); }
 .guidance-source { margin-top: .65rem; border-top: 1px solid var(--line); }
-.guidance-source pre { overflow-wrap: anywhere; }
+.guidance-source pre { overflow-wrap: anywhere; white-space: pre-wrap; }
+.source-operation { color: #9bd8bf; }
+.source-algorithm { color: var(--accent); }
+.source-redacted { color: var(--muted); }

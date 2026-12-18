@@ -4,10 +4,11 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode, RefObject } from "react";
 import { X } from "lucide-react";
 import { ApiError, errorMessage, type FindingGuidance, type Findings } from "@/lib/api";
-import { Notice } from "./ui";
+import { Notice, Tag } from "./ui";
 
 function Citation({ item }: { item: FindingGuidance["evidence"][number] }) {
-  const location = item.page_start === null ? item.section_id && `§${item.section_id}` : `p. ${item.page_start}`;
+  const location = item.section_id && !item.section_id.startsWith("heading-") ?
+    `§${item.section_id}` : item.page_start !== null && `p. ${item.page_start}`;
   const label = [item.revision, location].filter(Boolean).join(" ");
   return (
     <li className="guidance-citation">
@@ -35,7 +36,7 @@ const reasonLabels: Record<string, string> = {
   rsa_size_unknown: "RSA size is unknown",
 };
 
-function GuidanceContent({ data }: { data: FindingGuidance }) {
+function GuidanceContent({ data, severity }: { data: FindingGuidance; severity: string }) {
   const observation = data.observation;
   const reason = reasonLabels[data.reason] ?? data.reason.replaceAll("_", " ");
   return (
@@ -43,6 +44,11 @@ function GuidanceContent({ data }: { data: FindingGuidance }) {
       <div>
         <p className="guidance-status">{data.status === "recommendation" ? "Recommendation" : "Manual review"}</p>
         <h3>{data.action}</h3>
+        <div className="guidance-identity">
+          <strong>{observation.algorithm}</strong>
+          <span className="guidance-severity">{observation.operation.replaceAll("_", " ")}</span>
+          <span className="guidance-severity">Scanner severity <Tag label={severity} /></span>
+        </div>
         <p className="guidance-reason">{reason}</p>
       </div>
       <div className="guidance-context">
@@ -70,6 +76,17 @@ function GuidanceContent({ data }: { data: FindingGuidance }) {
   );
 }
 
+function SourceExcerpt({ finding }: { finding: Findings["findings"][number] }) {
+  const structure = finding.metadata?.evidence_format === "structural-v1" &&
+    /^([a-z_]+)\(([A-Za-z0-9 ._/-]+), (\[redacted\])\)$/.exec(finding.evidence);
+  if (!structure) return <pre>Source excerpt omitted by the local API.</pre>;
+  const [, operation, algorithm, redacted] = structure;
+  return <>
+    <p className="guidance-reason">Redacted structure generated from the finding</p>
+    <pre><code><span className="source-operation">{operation}</span>(<span className="source-algorithm">{algorithm}</span>, <span className="source-redacted">{redacted}</span>)</code></pre>
+  </>;
+}
+
 export function FindingGuidanceDetails({ finding, query, bundledGuidance }: {
   finding: Findings["findings"][number];
   query?: UseQueryResult<FindingGuidance>;
@@ -81,9 +98,9 @@ export function FindingGuidanceDetails({ finding, query, bundledGuidance }: {
     <>
       {query?.isFetching ? <p className="loading-state" role="status">Loading guidance…</p> :
         query?.isError ? <Notice title={unavailable ? "Standards corpus unavailable" : "Could not load guidance"} tone="error"
-          action={<button className="button button-secondary" onClick={() => void query.refetch()}>Retry guidance</button>}>
+          action={<button className="button button-secondary" onClick={() => void query.refetch({ cancelRefetch: false })}>Retry guidance</button>}>
           {errorMessage(query.error)}
-        </Notice> : guidance && <GuidanceContent data={guidance} />}
+        </Notice> : guidance && <GuidanceContent data={guidance} severity={finding.risk} />}
       <details className="finding-evidence guidance-source">
         <summary>Source evidence</summary>
         <dl className="guidance-context">
@@ -91,7 +108,7 @@ export function FindingGuidanceDetails({ finding, query, bundledGuidance }: {
           <div><dt>Finding ID</dt><dd className="mono">{finding.finding_id}</dd></div>
           <div><dt>Library</dt><dd>{finding.library}</dd></div>
         </dl>
-        {finding.evidence && <pre>{finding.evidence}</pre>}
+        {finding.evidence && <SourceExcerpt finding={finding} />}
       </details>
     </>
   );
