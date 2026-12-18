@@ -1,10 +1,10 @@
 .aboutPage {
-  --paper: #f1ebdf;
-  --quiet: #bdb5a7;
-  --metal: #dab982;
-  --rule: #484138;
+  --paper: var(--ink);
+  --quiet: var(--muted);
+  --metal: #35d9a0;
+  --rule: var(--line);
   --serif: Baskerville, "Iowan Old Style", Georgia, serif;
-  background: #101110;
+  background: var(--bg);
   color: var(--paper);
 }
 .shell { width: min(100% - clamp(2rem, 11vw, 12rem), 79rem); margin-inline: auto; }
@@ -22,13 +22,12 @@
   position: relative;
   display: block;
   width: 100%;
-  height: clamp(15rem, 33vw, 33rem);
-  margin-top: clamp(-4rem, -4vw, -1rem);
-  fill: none;
-  stroke: var(--metal);
-  stroke-width: .75;
+  height: clamp(16rem, 34vw, 34rem);
+  margin-top: clamp(-2.25rem, -2.5vw, -.75rem);
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 7%, #000 76%, rgb(0 0 0 / 0.35) 90%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 7%, #000 76%, rgb(0 0 0 / 0.35) 90%, transparent 100%);
 }
-.heroWave path { vector-effect: non-scaling-stroke; }
 .heroNotes { display: flex; justify-content: space-between; align-items: end; gap: 2rem; }
 .heroNotes p { max-width: 34ch; color: var(--quiet); }
 .heroNotes p:last-child { max-width: 42ch; color: var(--paper); }
@@ -37,7 +36,7 @@
   padding-block: clamp(4.5rem, 9vw, 9rem);
   scroll-margin-top: 1rem;
 }
-.sectionBandAlt { background: #181814; }
+.sectionBandAlt { background: var(--surface); }
 .sectionIndex, .monoLabel, .publishedLabel, .beatIndex, .specimenHeader, .jointPrefix, .severityTag {
   font-family: var(--font-mono);
   font-size: .77rem;
@@ -66,8 +65,8 @@
 .curveAxis, .markerStem { stroke: var(--rule); }
 .curveLineGold, .curveLineSecondary { fill: none; stroke-width: 2; }
 .curveLineGold, .markerStemActive { stroke: var(--metal); }
-.curveLineSecondary { stroke: #9a9080; stroke-dasharray: 4 7; }
-.markerDot { fill: #9a9080; }
+.curveLineSecondary { stroke: var(--boundary); stroke-dasharray: 4 7; }
+.markerDot { fill: var(--boundary); }
 .markerDotActive { fill: var(--metal); }
 .markerLabel, .markerLabelActive { font: 13px var(--font-mono); fill: var(--quiet); }
 .markerLabelActive { fill: var(--metal); }
@@ -108,16 +107,16 @@
 .beatSelector { display: flex; flex-wrap: wrap; gap: .2rem .85rem; margin-top: 1rem; }
 .beatPill { text-transform: capitalize; min-height: 44px; padding-inline: .2rem; }
 .beatPillActive { text-decoration: underline; text-underline-offset: .35em; }
-.specimenBox { margin-top: .8rem; padding: 1rem 1.2rem; color: var(--paper); background: #101110; }
+.specimenBox { margin-top: .8rem; padding: 1rem 1.2rem; color: var(--paper); background: #080f0d; }
 .specimenHeader { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .45rem 1rem; color: var(--quiet); }
 .specimenCode { white-space: pre-wrap; overflow-wrap: anywhere; font: .8rem/1.65 var(--font-mono); margin-top: .9rem; }
 .specimenLine[data-tone="champagne"], .specimenLine[data-tone="warning"] { color: var(--metal); }
-.specimenLine[data-tone="emerald"] { color: #b7ccb8; }
+.specimenLine[data-tone="emerald"] { color: var(--accent); }
 .beatArticle { padding: 1.5rem 0 2rem; border-top: 1px solid var(--rule); }
 .beatArticleActive .beatIndex, .beatSubtitle { color: var(--metal); }
 .beatList { margin-top: .65rem; padding-left: 1.2rem; list-style: disc; }
 
-.architecture { background: #101110; }
+.architecture { background: var(--bg); }
 .architecture .sectionTitle { max-width: none; }
 .phaseNav { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin-top: clamp(1.5rem, 5vw, 4rem); border-bottom: 1px solid var(--rule); }
 .phaseNav button { display: flex; gap: .7rem; align-items: baseline; text-align: left; min-height: 56px; padding: .65rem .5rem; border-bottom: 2px solid transparent; color: var(--quiet); }
@@ -143,7 +142,7 @@
 .serviceRegister details p { padding: 0 .25rem .55rem 1.35rem; overflow-wrap: anywhere; }
 .serviceRegister details[open] summary { color: var(--metal); }
 
-.closingBand { background: #181814; }
+.closingBand { background: var(--surface); }
 .closingInner { margin: 0 auto; max-width: 54rem; text-align: center; }
 .champagneRuleCenter { margin-inline: auto; }
 .closingPrelude { max-width: 52ch; margin: 0 auto 1.35rem; color: var(--quiet); }

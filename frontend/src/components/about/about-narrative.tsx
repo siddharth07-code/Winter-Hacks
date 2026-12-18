@@ -5,6 +5,7 @@ import Link from "next/link";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { AwsArchitecture } from "./aws-architecture";
+import { HeroWave } from "./hero-wave";
 import {
   AUDIENCE_PERSPECTIVES,
   CORPUS_FACTS,
@@ -16,19 +17,6 @@ import {
 import styles from "./about.module.css";
 
 gsap.registerPlugin(ScrollTrigger);
-
-// Sample a single parametric surface as longitudinal sections.
-const waveSections = Array.from({ length: 29 }, (_, section) =>
-  Array.from({ length: 101 }, (_, point) => {
-    const u = point / 100;
-    const v = section / 28;
-    const x = -40 + u * 1280;
-    const envelope = Math.sin(Math.PI * u);
-    const y = 170 + 190 * v + 125 * envelope * Math.sin(u * 7.5 + v * 3.4)
-      + 105 * envelope * Math.sin(u * 3.1 - v * 4.8);
-    return `${point ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(" "),
-);
 
 export function AboutNarrative() {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -48,11 +36,6 @@ export function AboutNarrative() {
 
     const media = gsap.matchMedia();
     media.add("(prefers-reduced-motion: no-preference)", () => {
-      const lines = container.querySelectorAll("[data-wave-section]");
-      gsap.fromTo(lines, { strokeDasharray: 1, strokeDashoffset: 1 }, {
-        strokeDashoffset: 0, duration: 1.65, stagger: 0.038, ease: "power2.inOut",
-      });
-
       // Synchronize sticky pipeline showcase with scroll progress across the three editorial beats.
       const beatTriggers = container.querySelectorAll<HTMLElement>("[data-pipeline-beat]");
       beatTriggers.forEach((node, index) => {
@@ -113,12 +96,7 @@ export function AboutNarrative() {
         <div className={styles.shell}>
           <h1 id="about-hero-title" className={styles.heroHeadline}>Know your<br /><em>cryptography.</em></h1>
         </div>
-        <svg className={styles.heroWave} viewBox="0 0 1200 465" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-          {waveSections.map((path, index) => (
-            <path key={index} d={path} pathLength="1" data-wave-section=""
-              opacity={index % 7 === 0 ? .85 : .34} />
-          ))}
-        </svg>
+        <HeroWave />
         <div className={`${styles.shell} ${styles.heroNotes}`}>
           <p>For decades, cryptography has protected our identities, infrastructure, and most sensitive information. How do you protect what you have yet to discover?</p>
           <p>Qyphra maps cryptographic dependencies and turns source evidence into an audit trail for the post-quantum transition.</p>
