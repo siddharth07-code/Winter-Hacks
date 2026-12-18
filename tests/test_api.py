@@ -204,8 +204,137 @@ def test_health_openapi_and_local_browser_guards() -> None:
         assert rebinding.status_code == 400
         assert rebinding.json()["error"]["code"] == "invalid_host"
         assert client.get("/api/v1/health", headers={"Host": "[::1]:8000"}).status_code == 200
-    with pytest.raises(ValidationError):
-        ApiSettings(cors_origins=("https://remote.example",))
+    for invalid_origin in (
+        "http://remote.example",
+        "https://*.amplifyapp.com",
+        "*",
+        "null",
+        "https://app.example.com/",
+        "https://app.example.com/api",
+        "https://user@app.example.com",
+        "https://app.example.com?next=/",
+        "https://10.0.0.1",
+        "https://169.254.169.254",
+        "https://0.0.0.0",
+        "https://3.215.61.116/24",
+        "https://app.example.com:0",
+        "https://app.example.com:65536",
+    ):
+        with pytest.raises(ValidationError):
+            ApiSettings(cors_origins=(invalid_origin,))
+    for invalid_host in (
+        "",
+        "*.qyphra.example",
+        "*",
+        "3.215.61.116/32",
+        "https://3.215.61.116",
+        "3.215.61.116/api",
+        "3.215.61.116:0",
+        "3.215.61.116:65536",
+        "3.215.61.116:",
+        "3.215.61",
+        "999.999.999.999",
+        "03.215.61.116",
+        "10.0.0.1",
+        "172.16.0.1",
+        "192.168.1.1",
+        "169.254.169.254",
+        "0.0.0.0",
+        "100.64.0.1",
+        "224.0.0.1",
+    ):
+        with pytest.raises(ValidationError):
+            ApiSettings(allowed_hosts=(invalid_host,))
+
+
+def test_production_https_cors_and_allowed_hosts(monkeypatch) -> None:
+    amplify_origin = "https://main.d1234.amplifyapp.com"
+    monkeypatch.setenv("QYPHRA_API_CORS_ORIGINS", amplify_origin)
+    monkeypatch.setenv("QYPHRA_API_ALLOWED_HOSTS", "3.215.61.116,api.qyphra.example,127.0.0.1:8000")
+    app = create_app(ApiSettings.from_env())
+    with _client(app) as client:
+        for host in ("3.215.61.116", "3.215.61.116:443", "API.QYPHRA.EXAMPLE", "127.0.0.1:8000"):
+            preflight = client.options(
+                _SCANS,
+                headers={
+                    "Host": host,
+                    "Origin": amplify_origin,
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "Content-Type,Authorization,Idempotency-Key",
+                },
+            )
+            assert preflight.status_code == 200
+            assert preflight.headers["access-control-allow-origin"] == amplify_origin
+            health = client.get("/api/v1/health", headers={"Host": host, "Origin": amplify_origin})
+            assert health.status_code == 200
+            assert health.headers["access-control-allow-origin"] == amplify_origin
+
+        uploaded = client.post(
+            _SCANS,
+            content=_zip({"app.py": _SOURCE}),
+            headers={
+                "Host": "3.215.61.116",
+                "Origin": amplify_origin,
+                "Content-Type": "application/zip",
+            },
+        )
+        assert uploaded.status_code == 202
+        assert uploaded.headers["access-control-allow-origin"] == amplify_origin
+        assert _poll(client, uploaded.headers["Location"], {"completed"})["state"] == "completed"
+
+        for bad_origin in (
+            "https://other.amplifyapp.com",
+            "http://main.d1234.amplifyapp.com",
+            f"{amplify_origin}/",
+            "null",
+        ):
+            denied = client.post(
+                _SCANS,
+                content=b"not read",
+                headers={
+                    "Host": "3.215.61.116",
+                    "Origin": bad_origin,
+                    "Content-Type": "application/zip",
+                },
+            )
+            assert denied.status_code == 403
+            assert denied.json()["error"]["code"] == "origin_denied"
+            assert "access-control-allow-origin" not in denied.headers
+
+        for bad_host in ("evil.example", "localhost", "127.0.0.1:9000", "3.215.61.116/24", "*"):
+            rejected = client.get("/api/v1/health", headers={"Host": bad_host})
+            assert rejected.status_code == 400
+            assert rejected.json()["error"]["code"] == "invalid_host"
+
+        messages: list[Message] = []
+
+        async def receive() -> Message:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message: Message) -> None:
+            messages.append(message)
+
+        duplicate_scope: Scope = {
+            "type": "http",
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/api/v1/health",
+            "query_string": b"",
+            "headers": [(b"host", b"3.215.61.116"), (b"host", b"3.215.61.116")],
+        }
+        assert client.portal is not None
+        client.portal.call(app, duplicate_scope, receive, send)
+        assert messages[0]["status"] == 400
+        assert json.loads(messages[1]["body"])["error"]["code"] == "invalid_host"
+
+    port_pinned = create_app(ApiSettings(allowed_hosts=("3.215.61.116:443",)))
+    with _client(port_pinned) as client:
+        assert client.get("/api/v1/health", headers={"Host": "3.215.61.116:443"}).status_code == 200
+        for bad_port in ("3.215.61.116", "3.215.61.116:8443"):
+            denied = client.get("/api/v1/health", headers={"Host": bad_port})
+            assert denied.status_code == 400
+            assert denied.json()["error"]["code"] == "invalid_host"
 
 
 @pytest.mark.parametrize("host", ["localhost", "127.0.0.1"])

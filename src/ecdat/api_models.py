@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import re
 import threading
 import weakref
@@ -18,6 +19,79 @@ from .local_env import root_environment
 from .models import CryptoFinding
 
 _MIB = 1024 * 1024
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
+_PORT_RE = re.compile(r"[1-9][0-9]{0,4}", re.ASCII)
+_IPV6_HOST_RE = re.compile(r"^\[([^\]]+)\](?::([1-9][0-9]{0,4}))?$", re.ASCII)
+_IPV4_CANDIDATE_RE = re.compile(r"[0-9]+(?:\.[0-9]+)*", re.ASCII)
+_IPV4_QUAD_RE = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}", re.ASCII)
+_DNS_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
+_DNS_TLD_RE = re.compile(r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
+_ORIGIN_RE = re.compile(r"^([a-zA-Z]+)://(.+)$", re.ASCII)
+
+
+def _is_public_ipv4(address: ipaddress.IPv4Address) -> bool:
+    return (
+        address.is_global
+        and not address.is_private
+        and not address.is_loopback
+        and not address.is_link_local
+        and not address.is_multicast
+        and not address.is_reserved
+        and not address.is_unspecified
+    )
+
+
+def parse_host_value(raw: str) -> tuple[str, int | None]:
+    """Parse and validate a loopback, DNS hostname, or public IPv4 host[:port] value."""
+    if not raw or any(ch.isspace() or ch in "/?#@*\\" for ch in raw):
+        raise ValueError("Host must be an explicit hostname or public IPv4 address")
+    if raw.startswith("["):
+        match = _IPV6_HOST_RE.fullmatch(raw)
+        if not match:
+            raise ValueError("Invalid bracketed IPv6 host")
+        try:
+            address = ipaddress.IPv6Address(match[1])
+        except ValueError as exc:
+            raise ValueError("Invalid bracketed IPv6 host") from exc
+        if address != ipaddress.IPv6Address("::1"):
+            raise ValueError("Only [::1] loopback IPv6 hosts are allowed")
+        port = _parse_port(match[2]) if match[2] is not None else None
+        return "[::1]", port
+    if "[" in raw or "]" in raw or raw.count(":") > 1:
+        raise ValueError("Invalid host syntax")
+    host_part, _, port_part = raw.partition(":")
+    port = _parse_port(port_part) if ":" in raw else None
+    host = host_part.lower()
+    if host == "localhost":
+        return "localhost", port
+    if _IPV4_CANDIDATE_RE.fullmatch(host):
+        if not _IPV4_QUAD_RE.fullmatch(host):
+            raise ValueError("IPv4 hosts must use dotted-quad notation")
+        try:
+            address = ipaddress.IPv4Address(host)
+        except ValueError as exc:
+            raise ValueError("Invalid IPv4 host") from exc
+        if str(address) == "127.0.0.1" or _is_public_ipv4(address):
+            return str(address), port
+        raise ValueError("IPv4 hosts must be 127.0.0.1 or a public unicast IPv4 address")
+    if len(host) > 253 or "." not in host or host.endswith("."):
+        raise ValueError(
+            "Host must be localhost, an explicit DNS hostname, or a public IPv4 address"
+        )
+    labels = host.split(".")
+    valid_labels = all(_DNS_LABEL_RE.fullmatch(label) for label in labels[:-1])
+    if not valid_labels or not _DNS_TLD_RE.fullmatch(labels[-1]):
+        raise ValueError("Invalid DNS hostname")
+    return host, port
+
+
+def _parse_port(raw: str) -> int:
+    if not _PORT_RE.fullmatch(raw):
+        raise ValueError("Invalid TCP port")
+    port = int(raw)
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid TCP port")
+    return port
 
 
 class LoopCapacityLimiter:
@@ -95,6 +169,11 @@ class ApiSettings(BaseModel):
         "http://localhost:6001",
         "http://127.0.0.1:6001",
     )
+    allowed_hosts: tuple[str, ...] = (
+        "localhost",
+        "127.0.0.1",
+        "[::1]",
+    )
 
     @field_validator("sqs_queue_url", "sqs_dlq_url")
     @classmethod
@@ -111,17 +190,35 @@ class ApiSettings(BaseModel):
 
     @field_validator("cors_origins")
     @classmethod
-    def local_origins_only(cls, origins: tuple[str, ...]) -> tuple[str, ...]:
-        validated = dict.fromkeys(origins)
+    def valid_cors_origins(cls, origins: tuple[str, ...]) -> tuple[str, ...]:
+        validated: dict[str, None] = {}
         for origin in origins:
-            match = re.fullmatch(
-                r"(https?)://(localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?", origin
-            )
-            if not match or match[3] is not None and not 1 <= int(match[3]) <= 65535:
-                raise ValueError("CORS origins must be explicit loopback HTTP(S) origins")
-            if match[3] == "6001" and match[2] != "[::1]":
-                alias = "127.0.0.1" if match[2] == "localhost" else "localhost"
-                validated[f"{match[1]}://{alias}:6001"] = None
+            if not origin or origin != origin.strip():
+                raise ValueError("CORS origins must be explicit origins without extra whitespace")
+            match = _ORIGIN_RE.fullmatch(origin)
+            if not match:
+                raise ValueError("CORS origins must include an explicit http or https scheme")
+            scheme = match[1].lower()
+            host, port = parse_host_value(match[2])
+            is_loopback = host in _LOOPBACK_HOSTS
+            if scheme not in {"http", "https"} or (scheme == "http" and not is_loopback):
+                raise ValueError("Non-loopback CORS origins must use HTTPS")
+            suffix = f":{port}" if port is not None else ""
+            validated[f"{scheme}://{host}{suffix}"] = None
+            if port == 6001 and host in {"localhost", "127.0.0.1"}:
+                alias = "127.0.0.1" if host == "localhost" else "localhost"
+                validated[f"{scheme}://{alias}:6001"] = None
+        return tuple(validated)
+
+    @field_validator("allowed_hosts")
+    @classmethod
+    def valid_allowed_hosts(cls, hosts: tuple[str, ...]) -> tuple[str, ...]:
+        validated: dict[str, None] = {}
+        for entry in hosts:
+            if not entry or entry != entry.strip():
+                raise ValueError("Allowed hosts must not contain empty or padded values")
+            host, port = parse_host_value(entry)
+            validated[f"{host}:{port}" if port is not None else host] = None
         return tuple(validated)
 
     @classmethod
@@ -131,8 +228,8 @@ class ApiSettings(BaseModel):
         for field in cls.model_fields:
             if (value := env.get(f"QYPHRA_API_{field.upper()}")) is not None:
                 values[field] = (
-                    tuple(origin.strip() for origin in value.split(",") if origin.strip())
-                    if field == "cors_origins"
+                    tuple(item.strip() for item in value.split(",") if item.strip())
+                    if field in {"cors_origins", "allowed_hosts"}
                     else value
                 )
         values.setdefault("s3_bucket", env.get("S3_BUCKET_NAME") or "")

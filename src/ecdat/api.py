@@ -46,6 +46,7 @@ from .api_models import (
     ScanHistory,
     UploadLimitsResponse,
     ZipUpload,
+    parse_host_value,
 )
 from .api_queue import QueueError, SqsScanQueue
 from .api_scan_repository import (
@@ -58,7 +59,6 @@ from .api_worker import reconcile_scan
 from .corpus_fetch import CorpusError
 from .graph_models import GraphReport
 
-_LOCAL_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?", re.I)
 _MULTIPART_ALLOWANCE = 64 * 1024
 _CHUNK_SIZE = 64 * 1024
 _ZIP_TYPES = {"application/zip", "application/x-zip-compressed"}
@@ -98,9 +98,20 @@ class LocalCors(CORSMiddleware):
 
 
 class LocalRequests:
-    def __init__(self, app: ASGIApp, origins: tuple[str, ...]) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        origins: tuple[str, ...],
+        allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "[::1]"),
+    ) -> None:
         self.app = app
         self.origins = frozenset(origins)
+        self.allowed_hosts = frozenset(allowed_hosts)
+
+    def _host_allowed(self, host: str, port: int | None) -> bool:
+        if host in self.allowed_hosts:
+            return True
+        return port is not None and f"{host}:{port}" in self.allowed_hosts
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -108,21 +119,27 @@ class LocalRequests:
             return
         headers = Headers(scope=scope)
         hosts = headers.getlist("host")
-        host = hosts[0].lower() if len(hosts) == 1 else ""
-        match = _LOCAL_HOST.fullmatch(host)
-        if not match or match[1] is not None and not 1 <= int(match[1]) <= 65535:
-            await _error(ApiError(400, "invalid_host", "Use a loopback host for the local API."))(
+        invalid_host = len(hosts) != 1
+        host, port = ("", None)
+        if not invalid_host:
+            try:
+                host, port = parse_host_value(hosts[0])
+            except ValueError:
+                invalid_host = True
+        if invalid_host or not self._host_allowed(host, port):
+            await _error(ApiError(400, "invalid_host", "Use a configured host for the API."))(
                 scope, receive, send
             )
             return
         origins = headers.getlist("origin")
         origin = origins[0] if origins else None
-        self_origin = f"{scope.get('scheme', 'http')}://{host}"
+        canonical_host = f"{host}:{port}" if port is not None else host
+        self_origin = f"{scope.get('scheme', 'http')}://{canonical_host}"
         if len(origins) > 1 or (
             origin is not None and origin != self_origin and origin not in self.origins
         ):
             await _error(
-                ApiError(403, "origin_denied", "This origin cannot access the local API.")
+                ApiError(403, "origin_denied", "This origin cannot access the API.")
             )(scope, receive, send)
             return
 
@@ -671,7 +688,9 @@ def create_app(
         allow_headers=["Content-Type", "Authorization", "Idempotency-Key"],
         expose_headers=["Location", "Retry-After"],
     )
-    application.add_middleware(LocalRequests, origins=config.cors_origins)
+    application.add_middleware(
+        LocalRequests, origins=config.cors_origins, allowed_hosts=config.allowed_hosts
+    )
 
     @application.exception_handler(ArtifactStorageError)
     async def storage_error(_: Request, exc: ArtifactStorageError) -> JSONResponse:

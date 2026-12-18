@@ -131,19 +131,27 @@ These environment settings are read at startup:
 - `QYPHRA_API_CORPUS_DIRECTORY` defaults to `.qyphra-corpus` relative to the
   API working directory. Use `qyphra corpus --directory PATH index` to build
   the index for an already cached corpus at a custom path.
-- `QYPHRA_API_CORS_ORIGINS` accepts comma-separated loopback HTTP(S) origins.
-  Defaults allow `localhost` and `127.0.0.1` on ports 3000, 5173, and 6001.
-  When an override includes `localhost:6001` or `127.0.0.1:6001`, both are
-  allowed for that scheme. Other origins require an exact match. An empty
-  setting disables cross-origin access.
+- `QYPHRA_API_CORS_ORIGINS` accepts comma-separated loopback HTTP(S) origins
+  or explicit HTTPS production origins (no wildcards, paths, trailing
+  slashes, or non-loopback `http://` origins). Defaults allow `localhost` and
+  `127.0.0.1` on ports 3000, 5173, and 6001. When an override includes
+  loopback `localhost:6001` or `127.0.0.1:6001`, both are allowed for that
+  scheme. Other origins require an exact match. An empty setting disables
+  cross-origin access.
+- `QYPHRA_API_ALLOWED_HOSTS` accepts comma-separated explicit `Host` entries
+  (loopback hosts, explicit DNS hostnames, or explicit public unicast IPv4
+  addresses, with an optional `:port`; no wildcards, CIDRs, or private/link-local
+  IPs). Defaults allow `localhost`, `127.0.0.1`, and `[::1]`.
 
 The API accepts stored and deflated ZIP entries. It validates paths,
 member types, local headers, and compression ratios even under ignored
 directories such as `.git`, `node_modules`, `.venv`, and `.next`.
 Ignored entries are never decompressed, so they do not use expanded-byte or
 extracted-file budgets. Graph construction and report storage have separate
-limits. Host validation accepts loopback names and addresses, and the API
-rejects requests from browser origins outside the allowlist.
+limits. Host validation checks each request against `QYPHRA_API_ALLOWED_HOSTS`
+(rejecting duplicate, malformed, or unlisted `Host` headers), and the API
+rejects requests from browser origins outside the `QYPHRA_API_CORS_ORIGINS`
+allowlist.
 
 At default concurrency, plan for up to 600 MiB of staged uploads plus
 1 GiB of extracted file content, along with filesystem overhead. Raising
@@ -643,11 +651,14 @@ attempt `reports.bin`, updating DynamoDB, and periodic DLQ reconciliation on
   `QYPHRA_API_DYNAMODB_ENABLED=false`, `QYPHRA_API_SQS_ENABLED=false`, and
   `QYPHRA_SCAN_WORKER_ENABLED=false`. FastAPI runs in-process workers and
   synchronous test suites (`pytest`, Playwright) with zero AWS dependencies.
-- **Deployment requirements**: Run FastAPI statelessly behind HTTPS/reverse
-  proxy with `QYPHRA_API_S3_ENABLED=true`, `QYPHRA_API_DYNAMODB_ENABLED=true`,
-  and `QYPHRA_API_SQS_ENABLED=true`, and run one or more independent
-  `ecdat.api_worker` processes with `QYPHRA_SCAN_WORKER_ENABLED=true`. Keep all
-  SQS queues and S3 buckets private with SSE enabled.
+- **Deployment requirements**: Run FastAPI statelessly behind an HTTPS
+  reverse proxy with `QYPHRA_API_S3_ENABLED=true`,
+  `QYPHRA_API_DYNAMODB_ENABLED=true`, `QYPHRA_API_SQS_ENABLED=true`, explicit
+  `QYPHRA_API_ALLOWED_HOSTS` (for example the public Elastic IP or API domain),
+  and explicit `https://` frontend origins in `QYPHRA_API_CORS_ORIGINS`. Run one
+  or more independent `ecdat.api_worker` processes with
+  `QYPHRA_SCAN_WORKER_ENABLED=true`. Keep all SQS queues and S3 buckets private
+  with SSE enabled.
 
 #### Proposed S3 lifecycle configuration (apply after approval)
 
