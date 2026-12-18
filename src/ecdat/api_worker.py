@@ -738,18 +738,29 @@ class ScanWorker:
 def main(
     argv: list[str] | None = None,
     *,
+    prog: str = "qyphra-worker",
     concurrency: int | None = None,
     once: bool = False,
     reconcile_dlq: bool = False,
 ) -> int:
     parser = argparse.ArgumentParser(
-        prog="qyphra-worker",
+        prog=prog,
         description="Run the Qyphra Amazon SQS scan worker.",
     )
-    parser.add_argument("--concurrency", type=int, default=concurrency)
-    parser.add_argument("--once", action="store_true", default=once)
-    parser.add_argument("--reconcile-dlq", action="store_true", default=reconcile_dlq)
+    parser.add_argument("-c", "--concurrency", type=int, default=concurrency)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--once", action="store_true", default=once)
+    mode.add_argument("--reconcile-dlq", action="store_true", default=reconcile_dlq)
     args = parser.parse_args(argv)
+    if args.once and args.reconcile_dlq:
+        parser.error("argument --reconcile-dlq: not allowed with argument --once")
+    if args.concurrency is not None:
+        if args.concurrency < 1:
+            parser.error("argument --concurrency: must be at least 1")
+        if args.once or args.reconcile_dlq:
+            parser.error(
+                "argument --concurrency: cannot be combined with --once or --reconcile-dlq"
+            )
 
     logging.basicConfig(
         level=logging.INFO,

@@ -340,45 +340,96 @@ Open `http://localhost:6001/`. Copy `frontend/.env.example` or set `NEXT_PUBLIC_
 
 ## CLI reference
 
-`qyphra` is the primary command. All verified subcommands below match `src/ecdat/cli.py`:
+`qyphra` defaults repository targets to the current directory (`.`) and emits pure JSON on `stdout` so output stays safe to pipe and script. Progress indicators appear only on interactive `stderr` terminals and can be suppressed with `-q` / `--quiet`.
 
-| Command | Usage | Purpose |
-| --- | --- | --- |
-| `scan` | `qyphra scan <target> [-o FILE] [--pretty]` | Scan a file, directory, or ZIP archive and emit findings JSON |
-| `assess` | `qyphra assess <target> [-o FILE] [--pretty]` | Score findings with Policy 1.0 and emit migration options |
-| `graph` | `qyphra graph <target> [-o FILE] [--pretty] [--graphml FILE] [--impact PATH_OR_NODE]` | Build static dependency graph, SCC migration order, and impact breakdown |
-| `cbom` | `qyphra cbom <target> [--name APP] [-o FILE] [--pretty]` | Generate a CycloneDX 1.6 JSON CBOM |
-| `corpus` | `qyphra corpus [--directory DIR] <action>` | Manage the local standards corpus (`sources`, `status`, `ingest`, `refresh`, `index`, `search`, `evaluate`, `evidence`, `guidance`) |
-| `worker` | `qyphra worker [--concurrency N] [--once] [--reconcile-dlq]` | Run the SQS asynchronous scan worker or run DLQ reconciliation |
-
-### Common workflows
+### Quick start
 
 ```bash
-# Static scan, risk assessment, dependency graph, and CBOM on included fixtures
-uv run qyphra scan tests/fixtures --pretty
-uv run qyphra assess tests/fixtures --output assessment.json --pretty
-uv run qyphra graph tests/fixtures --impact python_crypto.py --graphml graph.graphml --pretty
-uv run qyphra cbom tests/fixtures --name demo-application --output cbom.json --pretty
-
-# Local authoritative standards corpus (defaults to .qyphra-corpus/)
-uv run qyphra corpus sources
-uv run qyphra corpus ingest
-uv run qyphra corpus index
-uv run qyphra corpus search "ML-KEM decapsulation" --method hybrid --limit 5
-uv run qyphra corpus evaluate tests/fixtures/corpus-queries.json
-uv run qyphra corpus evidence scan.json --method bm25 --limit 5
-uv run qyphra corpus guidance scan.json
-
-# SQS worker one-shot and bounded DLQ reconciliation
-uv run qyphra worker --once
-uv run qyphra worker --reconcile-dlq
+qyphra scan                               # scan the current directory (JSON)
+qyphra scan --all                         # single-pass bundle: findings, assessment, graph, CBOM, optional guidance
+qyphra scan --all -f summary              # concise terminal summary
+qyphra scan repo --all --out-dir ./reports # write individual artifact files
+qyphra assess                             # Policy 1.0 risk triage for .
+qyphra graph                              # dependency graph and migration order for .
+qyphra cbom -o cbom.json                  # CycloneDX 1.6 CBOM for .
+qyphra guide                              # standards-backed guidance for . (repo, ZIP, or report JSON)
+qyphra corpus sync                        # download missing allowlisted standards locally
+qyphra --version                          # print CLI version
 ```
 
-`scan`, `assess`, and `graph` exit with status `1` if recoverable scan errors occur (while still emitting completed output). `corpus ingest` and `corpus refresh` exit nonzero if any source fails.
+Use `uv run qyphra ...` if running from the repository checkout without activating `.venv`.
+
+### Command reference
+
+| Command | Signature | Purpose |
+| --- | --- | --- |
+| `scan` | `qyphra scan [TARGET=.] [--all] [--out-dir DIR] [--force]` | Scan a directory, file, or ZIP; `--all` runs one extraction and discovery pass to produce all reports |
+| `assess` | `qyphra assess [TARGET=.]` | Score findings with Policy 1.0 and emit prioritized migration options |
+| `graph` | `qyphra graph [TARGET=.] [-i PATH]... [-g FILE]` | Build the static dependency graph, SCC migration order, and impact breakdown |
+| `cbom` | `qyphra cbom [TARGET=.] [-n NAME]` | Generate a CycloneDX 1.6 JSON CBOM |
+| `guide` | `qyphra guide [TARGET=.] [-e] [-m METHOD] [-l N] [-d DIR]` | Review cited guidance (or raw citations with `-e`/`--evidence`) for a repo, ZIP, or findings JSON |
+| `corpus` | `qyphra corpus <action> [-d DIR]` | Manage the offline standards corpus (`sync`, `index`, `search`, `eval`, `status`, `sources`, legacy actions) |
+| `worker` | `qyphra worker [-c N] [--once \| --reconcile-dlq]` | Run the Amazon SQS asynchronous scan worker or bounded DLQ recovery |
+
+### Essential flags
+
+- `-o`, `--output FILE`: write command output to a file path (creates parent directories)
+- `-p`, `--pretty`: pretty-print JSON output
+- `-f`, `--format {json,summary}`: choose machine-readable JSON (default) or a concise terminal summary (`scan`, `assess`, `graph`, `cbom`, `guide`)
+- `-n`, `--name APP`: set application name in CBOM metadata (`cbom`, `scan --all`)
+- `-i`, `--impact PATH`: analyze a relative file path or node ID (`graph`, `scan --all`, repeatable)
+- `-g`, `--graphml FILE`: write a GraphML export (`graph`, `scan --all`)
+- `-d`, `--directory DIR`: select the local standards corpus directory (defaults to `.qyphra-corpus`; accepted before or after `corpus` subcommands)
+- `-q`, `--quiet`: suppress `stderr` progress indicators and non-fatal missing-corpus notes
+- `-V`, `--version`: print executable name and version
+
+### Behavior and safeguards
+
+- **Single-pass `--all` analysis:** `scan --all` extracts archives once, runs `collect_inputs` (including X.509 certificate key sizes), and discovers manifests once, reusing the same snapshot for findings, assessment, dependency graph, and CBOM.
+- **Output-directory safeguards:** `--out-dir` requires `--all` and cannot be combined with `-o`/`--output`. Qyphra rejects output paths inside the scanned directory so generated artifacts are never rescanned, and refuses to overwrite existing files in `--out-dir` unless `--force` is passed.
+- **Offline guidance availability:** `scan --all` and `guide` never make network requests. When a usable indexed corpus is missing or stale, `scan --all` keeps `guidance: null`, records the reason in `guidance_status`, omits `guidance.json` from `--out-dir`, prints a non-fatal note on `stderr` (unless `-q`), and returns `0` if the scan itself had no errors. `guide` exits `1` with an actionable message on `stderr`.
+- **Graph limits and error handling:** `scan --all` applies `GraphLimits` via `collect_inputs`; repositories exceeding graph bounds fail cleanly with exit `1` rather than writing partial bundles. Input, ingestion, corpus, and usage errors print actionable messages without raw Python tracebacks.
+- **Exit codes and JSON parity:** `scan`, `assess`, `graph`, and `guide` exit `1` on recoverable scan errors (while still emitting completed output for `scan`, `assess`, and `graph`). `cbom` preserves its legacy exit code `0`. Existing default JSON schemas remain unchanged.
+
+<details>
+<summary>Advanced corpus options</summary>
+
+`qyphra corpus` keeps all legacy actions and defaults alongside the shorter `sync` and `eval` aliases. `-d` / `--directory` may appear either before or after the action, and every action accepts `-o` / `--output FILE` and `-q` / `--quiet`. Corpus commands emit pretty JSON (`indent=2`) by default.
+
+| Action | Usage | Notes |
+| --- | --- | --- |
+| `sync` | `qyphra corpus sync [SOURCE_ID...] [-r \| --refresh]` | Downloads missing allowlisted publications; `-r`/`--refresh` rechecks cached snapshots |
+| `ingest` | `qyphra corpus ingest [SOURCE_ID...]` | Legacy alias for downloading missing sources |
+| `refresh` | `qyphra corpus refresh [SOURCE_ID...]` | Legacy alias for rechecking cached sources |
+| `index` | `qyphra corpus index [-d DIR]` | Builds `retrieval-v1.npz` from verified local snapshots |
+| `search` | `qyphra corpus search <query> [-m {hybrid,bm25,semantic}] [-l N]` | Defaults to `hybrid`, limit `5` |
+| `eval` / `evaluate` | `qyphra corpus eval <queries.json>` | Evaluates retrieval against labeled citations |
+| `evidence` | `qyphra corpus evidence <report.json> [-m {bm25,semantic,hybrid}] [-l N]` | Preserves legacy default `bm25`, limit `5` (use `guide --evidence` for default `hybrid`) |
+| `guidance` | `qyphra corpus guidance <report.json>` | Legacy report-only guidance command |
+| `status` / `sources` | `qyphra corpus status` / `qyphra corpus sources` | Inspect local manifest or registered source list |
+
+`ingest`, `refresh`, and `sync` exit nonzero if any source fails.
+
+</details>
+
+<details>
+<summary>Advanced worker options</summary>
+
+Requires temporary AWS credentials and the four enable flags in the root `.env` (`QYPHRA_API_S3_ENABLED`, `QYPHRA_API_DYNAMODB_ENABLED`, `QYPHRA_API_SQS_ENABLED`, `QYPHRA_SCAN_WORKER_ENABLED`; see [docs/api.md](docs/api.md#environment-configuration)).
+
+```bash
+qyphra worker -c 2             # run continuous SQS worker with concurrency 2
+qyphra worker --once           # process a single receive cycle and exit
+qyphra worker --reconcile-dlq  # run one bounded DLQ reconciliation pass and exit
+```
+
+`--once` and `--reconcile-dlq` are mutually exclusive. `-c` / `--concurrency` must be at least `1` and cannot be combined with `--once` or `--reconcile-dlq` (conflicting or invalid flags exit `2` with usage diagnostics). Missing runtime enable flags also exit `2`.
+
+</details>
 
 ### Compatibility with ECDAT
 
-`ecdat` remains available as a compatibility CLI alias (`ecdat = "ecdat.cli:legacy_main"`). The installed Python distribution name and import namespace stay `ecdat`, and report schemas retain existing finding IDs, CBOM occurrence references, and `ecdat:` property names.
+`ecdat` remains available as a compatibility CLI alias (`ecdat = "ecdat.cli:legacy_main"`), accepting the same commands and flags and emitting identical JSON payloads for `scan`, `assess`, `graph`, and `cbom`. The installed Python distribution name and import namespace stay `ecdat`, and report schemas retain existing finding IDs, CBOM occurrence references, and `ecdat:` property names.
 
 ---
 
@@ -401,7 +452,7 @@ npm run build
 npm run test:smoke
 ```
 
-Test suites cover scanner discovery, ingestion limits, assessment policy, graph resolution, CBOM export, corpus ingestion/retrieval, Cognito auth verification, S3 artifact bundles, DynamoDB conditional transitions, SQS worker leases/DLQ reconciliation, and Playwright browser flows (`auth`, `gateway`, `landing`, `observatory`, `orbital-cta`, `scan-history`, `scan-lifecycle`, `workspace`).
+Latest backend verification: `191 passed` in `pytest` (including `29` CLI tests in `tests/test_cli.py`) and `ruff check .` passed. Test suites cover scanner discovery, ingestion limits, assessment policy, graph resolution, CBOM export, corpus ingestion/retrieval, CLI single-pass/compatibility/error handling, Cognito auth verification, S3 artifact bundles, DynamoDB conditional transitions, SQS worker leases/DLQ reconciliation, and Playwright browser flows (`auth`, `gateway`, `landing`, `observatory`, `orbital-cta`, `scan-history`, `scan-lifecycle`, `workspace`).
 
 ---
 
