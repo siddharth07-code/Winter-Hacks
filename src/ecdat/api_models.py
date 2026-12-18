@@ -1,18 +1,43 @@
 from __future__ import annotations
 
-import os
+import asyncio
 import re
+import threading
+import weakref
 from datetime import datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import Literal
 
+import anyio
 from fastapi import UploadFile
 from pydantic import UUID4, BaseModel, ConfigDict, Field, JsonValue, field_validator
 
-from .assessment_models import FindingAssessment
+from .assessment_models import EvidenceRole, FindingAssessment, Operation
+from .local_env import root_environment
 from .models import CryptoFinding
 
 _MIB = 1024 * 1024
+
+
+class LoopCapacityLimiter:
+    """Provide a loop-scoped AnyIO CapacityLimiter safe across multiple threads/event loops."""
+
+    def __init__(self, total_tokens: int) -> None:
+        self._tokens = total_tokens
+        self._lock = threading.Lock()
+        self._limiters: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, anyio.CapacityLimiter
+        ] = weakref.WeakKeyDictionary()
+
+    def current(self) -> anyio.CapacityLimiter:
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            limiter = self._limiters.get(loop)
+            if limiter is None:
+                limiter = anyio.CapacityLimiter(self._tokens)
+                self._limiters[loop] = limiter
+            return limiter
 
 
 class ApiSettings(BaseModel):
@@ -29,6 +54,36 @@ class ApiSettings(BaseModel):
     queued_jobs: int = Field(default=4, ge=0, le=32)
     retained_jobs: int = Field(default=8, ge=1, le=32)
     max_result_bytes: int = Field(default=12 * 1024 * 1024, ge=1, le=64 * 1024 * 1024)
+    s3_enabled: bool = False
+    s3_bucket: str = Field(default="", pattern=r"^[a-z0-9.-]*$")
+    s3_region: str = "us-east-1"
+    s3_connect_timeout: float = Field(default=3, gt=0, le=60)
+    s3_read_timeout: float = Field(default=15, gt=0, le=120)
+    s3_attempts: int = Field(default=3, ge=1, le=8)
+    dynamodb_enabled: bool = False
+    dynamodb_table: str = Field(default="qyphra-scans", pattern=r"^[A-Za-z0-9_.-]{3,255}$")
+    dynamodb_region: str = "us-east-1"
+    dynamodb_connect_timeout: float = Field(default=3, gt=0, le=60)
+    dynamodb_read_timeout: float = Field(default=10, gt=0, le=120)
+    dynamodb_attempts: int = Field(default=3, ge=1, le=8)
+    dynamodb_retention_days: int = Field(default=0, ge=0, le=3650)
+    sqs_enabled: bool = False
+    sqs_queue_url: str = ""
+    sqs_dlq_url: str = ""
+    sqs_region: str = "us-east-1"
+    sqs_connect_timeout: float = Field(default=3, gt=0, le=60)
+    sqs_read_timeout: float = Field(default=25, gt=0, le=120)
+    sqs_attempts: int = Field(default=3, ge=1, le=8)
+    sqs_wait_seconds: int = Field(default=20, ge=0, le=20)
+    sqs_visibility_timeout: int = Field(default=900, ge=1, le=43200)
+    sqs_max_receives: int = Field(default=3, ge=1, le=100)
+    sqs_heartbeat_interval: float = Field(default=60.0, gt=0, le=3600)
+    sqs_backoff_base_seconds: int = Field(default=15, ge=1, le=3600)
+    sqs_backoff_max_seconds: int = Field(default=900, ge=1, le=43200)
+    stale_scan_seconds: int = Field(default=120, ge=5, le=86400)
+    scan_worker_enabled: bool = False
+    worker_shutdown_grace_seconds: float = Field(default=30.0, gt=0, le=600)
+    corpus_directory: Path = Path(".qyphra-corpus")
     cors_origins: tuple[str, ...] = (
         "http://localhost:3000",
         "http://127.0.0.1:3000",
@@ -37,6 +92,19 @@ class ApiSettings(BaseModel):
         "http://localhost:6001",
         "http://127.0.0.1:6001",
     )
+
+    @field_validator("sqs_queue_url", "sqs_dlq_url")
+    @classmethod
+    def valid_sqs_url(cls, value: str) -> str:
+        if not value:
+            return ""
+        if re.fullmatch(
+            r"(?:https://sqs\.[a-z0-9-]+\.amazonaws\.com/\d{12}/[A-Za-z0-9_.-]{1,80}|"
+            r"https?://(?:localhost|127\.0\.0\.1)(?::\d{1,5})?/[A-Za-z0-9_./-]{1,160})",
+            value,
+        ):
+            return value
+        raise ValueError("SQS queue URL must be an HTTPS AWS SQS URL or local loopback endpoint")
 
     @field_validator("cors_origins")
     @classmethod
@@ -56,13 +124,23 @@ class ApiSettings(BaseModel):
     @classmethod
     def from_env(cls) -> ApiSettings:
         values: dict[str, object] = {}
+        env = root_environment()
         for field in cls.model_fields:
-            if (value := os.getenv(f"QYPHRA_API_{field.upper()}")) is not None:
+            if (value := env.get(f"QYPHRA_API_{field.upper()}")) is not None:
                 values[field] = (
                     tuple(origin.strip() for origin in value.split(",") if origin.strip())
                     if field == "cors_origins"
                     else value
                 )
+        values.setdefault("s3_bucket", env.get("S3_BUCKET_NAME") or "")
+        values.setdefault("s3_region", env.get("AWS_REGION") or "us-east-1")
+        values.setdefault("dynamodb_table", env.get("DYNAMODB_TABLE_NAME") or "qyphra-scans")
+        values.setdefault("dynamodb_region", env.get("AWS_REGION") or "us-east-1")
+        values.setdefault("sqs_queue_url", env.get("SQS_SCAN_QUEUE_URL") or "")
+        values.setdefault("sqs_dlq_url", env.get("SQS_SCAN_DLQ_URL") or "")
+        values.setdefault("sqs_region", env.get("AWS_REGION") or "us-east-1")
+        if (worker_enabled := env.get("QYPHRA_SCAN_WORKER_ENABLED")) is not None:
+            values.setdefault("scan_worker_enabled", worker_enabled)
         return cls.model_validate(values)
 
 
@@ -131,6 +209,15 @@ class JobStatus(BaseModel):
     diagnostics: tuple[Diagnostic, ...] = ()
 
 
+TERMINAL_STATES = frozenset({JobState.COMPLETED, JobState.PARTIAL, JobState.FAILED})
+
+
+class ScanHistory(BaseModel):
+    persistent: bool
+    scans: tuple[JobStatus, ...] = ()
+    next_cursor: UUID4 | None = None
+
+
 class ScanSummary(BaseModel):
     scanned_files: int
     skipped_files: int
@@ -145,6 +232,64 @@ class FindingsResponse(BaseModel):
     summary: ScanSummary
     findings: list[CryptoFinding]
     errors: list[str]
+
+
+class GuidanceObservation(BaseModel):
+    algorithm: str
+    library: str
+    scanner_operation: str
+    operation: Operation
+    role: EvidenceRole
+    configured_version: str | None = None
+    setting: str | None = None
+    setting_kind: str | None = None
+    negotiated_version: None = None
+    key_size_bits: int | None = None
+    key_size_status: str | None = None
+    declared_key_usage: str | None = None
+
+
+class GuidanceSupport(BaseModel):
+    level: str
+    statement: str
+
+
+class GuidanceEvidence(BaseModel):
+    id: str
+    excerpt: str
+    source_id: str
+    publication: str
+    revision: str
+    status: str
+    superseded_by: str | None
+    sha256: str
+    section_id: str | None
+    heading: str | None
+    hierarchy: tuple[str, ...]
+    page_start: int | None
+    page_end: int | None
+    citation_url: str
+    start_char: int
+    end_char: int
+    retrieval_rank: int | None = None
+    evidence_rank: int | None = None
+    supports: list[GuidanceSupport]
+
+
+class FindingGuidanceResponse(BaseModel):
+    finding_id: str
+    file: str
+    line: int
+    column: int
+    observation: GuidanceObservation
+    evidence_status: str
+    evidence_reason: str | None
+    evidence: list[GuidanceEvidence]
+    conflicting_evidence: list[GuidanceEvidence]
+    unknowns: list[str]
+    status: Literal["recommendation", "manual_review"]
+    reason: str
+    action: str
 
 
 class AssessmentSummary(ScanSummary):

@@ -28,6 +28,7 @@ from .ingestion import (
     prepare_repository,
 )
 from .models import REDACTED_SOURCE_EVIDENCE, ScanReport
+from .public_evidence import public_finding
 
 _SAFE_CONSTRAINT = re.compile(r"[A-Za-z0-9<>=!~.*+_, -]{1,128}")
 _SERIALIZERS = {
@@ -49,18 +50,18 @@ def failed_outcome(code: str, message: str) -> JobOutcome:
 
 
 def _public_scan(scan: ScanReport) -> ScanReport:
-    findings = []
-    for finding in scan.findings:
-        metadata = dict(finding.metadata)
-        metadata.pop("subject_public_key_size_bits", None)
-        findings.append(replace(finding, evidence=REDACTED_SOURCE_EVIDENCE, metadata=metadata))
-    return replace(scan, root=".", findings=findings)
+    return replace(scan, root=".", findings=[public_finding(finding) for finding in scan.findings])
 
 
-def _assessment(scan: ScanReport) -> dict:
+def _assessment(scan: ScanReport, public_scan: ScanReport) -> dict:
     result = assess_report(scan).to_dict()
+    public_findings = {finding.finding_id: finding for finding in public_scan.findings}
     for item in result["assessments"]:
-        item["evidence"]["excerpt"] = REDACTED_SOURCE_EVIDENCE
+        evidence = item["evidence"]
+        finding = public_findings.get(evidence["finding_id"])
+        evidence["excerpt"] = finding.evidence if finding else REDACTED_SOURCE_EVIDENCE
+        if finding:
+            evidence["library"] = finding.library
     return result
 
 
@@ -92,7 +93,7 @@ def _reports(path: Path, limits: GraphLimits, max_result_bytes: int) -> JobOutco
             )
         generators: tuple[tuple[Artifact, Callable[[], object]], ...] = (
             (Artifact.FINDINGS, public_scan.to_dict),
-            (Artifact.ASSESSMENT, lambda: _assessment(scan)),
+            (Artifact.ASSESSMENT, lambda: _assessment(scan, public_scan)),
             (Artifact.CBOM, lambda: _cbom(public_scan, repository.root)),
             (Artifact.GRAPH, lambda: build_graph(inputs, limits)),
         )

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import re
 import tempfile
 from collections.abc import AsyncIterator
@@ -10,10 +11,12 @@ from typing import Annotated
 from uuid import uuid4
 
 import anyio
-from fastapi import APIRouter, Depends, FastAPI, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
+from fastapi import Path as ApiPath
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import UUID4
 from python_multipart import MultipartParser
 from python_multipart.exceptions import MultipartParseError
@@ -24,6 +27,8 @@ from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import __version__
+from .api_artifacts import ArtifactStorageError, S3Artifacts, StoredScan
+from .api_auth import VerifyToken, configured_verifier
 from .api_engine import process_archive
 from .api_jobs import JobManager, JobRecord, JobStore, MemoryJobStore, Processor
 from .api_models import (
@@ -33,13 +38,24 @@ from .api_models import (
     CbomResponse,
     ErrorDetail,
     ErrorResponse,
+    FindingGuidanceResponse,
     FindingsResponse,
     HealthResponse,
     JobState,
     JobStatus,
+    ScanHistory,
     UploadLimitsResponse,
     ZipUpload,
 )
+from .api_queue import QueueError, SqsScanQueue
+from .api_scan_repository import (
+    DynamoScanRepository,
+    IdempotencyConflictError,
+    ScanRepositoryError,
+    ScanStateConflict,
+)
+from .api_worker import reconcile_scan
+from .corpus_fetch import CorpusError
 from .graph_models import GraphReport
 
 _LOCAL_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?", re.I)
@@ -59,6 +75,8 @@ class ApiError(Exception):
 
 def _error(error: ApiError) -> JSONResponse:
     headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    if error.status == 401:
+        headers["WWW-Authenticate"] = "Bearer"
     if error.retry:
         headers["Retry-After"] = "1"
     body = ErrorResponse(error=ErrorDetail(code=error.code, message=error.message))
@@ -207,7 +225,7 @@ async def _multipart_chunks(request: Request, limit: int) -> AsyncIterator[bytes
         raise invalid
 
 
-async def _receive_upload(request: Request, path: Path, limit: int) -> None:
+async def _receive_upload(request: Request, path: Path, limit: int) -> str:
     content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     multipart = content_type == "multipart/form-data"
     if not multipart and content_type not in _ZIP_TYPES:
@@ -223,18 +241,21 @@ async def _receive_upload(request: Request, path: Path, limit: int) -> None:
 
     chunks = _multipart_chunks(request, limit) if multipart else request.stream()
     total = 0
+    hasher = hashlib.sha256()
     output = await anyio.open_file(path, "xb")
     try:
         async for chunk in chunks:
             total += len(chunk)
             if total > limit:
                 raise _too_large(limit)
+            hasher.update(chunk)
             await output.write(chunk)
     finally:
         with anyio.CancelScope(shield=True):
             await output.aclose()
     if total == 0:
         raise ApiError(400, "empty_upload", "Upload a non-empty ZIP archive.")
+    return hasher.hexdigest()
 
 
 def _jobs(request: Request) -> JobManager:
@@ -242,11 +263,35 @@ def _jobs(request: Request) -> JobManager:
 
 
 Manager = Annotated[JobManager, Depends(_jobs)]
+_bearer = HTTPBearer(auto_error=False, scheme_name="CognitoAccessToken")
+
+
+async def _owner(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> str:
+    verify: VerifyToken | None = request.app.state.verify_token
+    if (
+        verify is not None
+        and credentials is not None
+        and len(request.headers.getlist("authorization")) == 1
+        and len(credentials.credentials) <= 8192
+    ):
+        subject = await anyio.to_thread.run_sync(
+            verify, credentials.credentials, limiter=request.app.state.auth_capacity
+        )
+        if subject:
+            return subject
+    raise ApiError(401, "authentication_required", "Sign in to access the scan workspace.")
+
+
+Owner = Annotated[str, Depends(_owner)]
 router = APIRouter(prefix="/api/v1")
 _ERRORS = {
     code: {"model": ErrorResponse, "description": description}
     for code, description in {
         400: "Invalid request or empty upload.",
+        401: "A valid Cognito access token is required.",
         403: "The request origin is outside the local allowlist.",
         404: "Unknown or evicted scan.",
         408: "The upload exceeded its time budget.",
@@ -256,10 +301,11 @@ _ERRORS = {
         422: "Invalid request parameters or missing upload.",
         429: "The local queue is at capacity.",
         500: "The request could not be processed.",
+        503: "Artifact storage is temporarily unavailable.",
         507: "Temporary upload storage is full.",
     }.items()
 }
-_RESULT_ERRORS = {code: _ERRORS[code] for code in (400, 403, 404, 409, 422, 500)}
+_RESULT_ERRORS = {code: _ERRORS[code] for code in (400, 401, 403, 404, 409, 422, 500, 503)}
 _UPLOAD_SCHEMA = {
     "requestBody": {
         "required": True,
@@ -276,8 +322,12 @@ async def health() -> HealthResponse:
     return HealthResponse()
 
 
-@router.get("/upload-limits", response_model=UploadLimitsResponse, responses={403: _ERRORS[403]})
-async def upload_limits(jobs: Manager) -> UploadLimitsResponse:
+@router.get(
+    "/upload-limits",
+    response_model=UploadLimitsResponse,
+    responses={401: _ERRORS[401], 403: _ERRORS[403]},
+)
+async def upload_limits(jobs: Manager, owner: Owner) -> UploadLimitsResponse:
     return UploadLimitsResponse.model_validate(jobs.settings)
 
 
@@ -287,22 +337,47 @@ async def upload_limits(jobs: Manager) -> UploadLimitsResponse:
     status_code=202,
     responses={
         202: {"headers": {"Location": {"schema": {"type": "string"}}}},
-        **{code: _ERRORS[code] for code in (400, 403, 408, 413, 415, 422, 429, 500, 507)},
+        **{code: _ERRORS[code] for code in (400, 401, 403, 408, 413, 415, 422, 429, 500, 503, 507)},
     },
     openapi_extra=_UPLOAD_SCHEMA,
 )
-async def create_scan(request: Request, response: Response, jobs: Manager) -> JobStatus:
+async def create_scan(
+    request: Request, response: Response, jobs: Manager, owner: Owner
+) -> JobStatus:
+    raw_idempotency = request.headers.getlist("idempotency-key")
+    if len(raw_idempotency) > 1:
+        raise ApiError(400, "invalid_request", "Provide at most one Idempotency-Key header.")
+    idempotency_key = raw_idempotency[0].strip() if raw_idempotency else None
+    if idempotency_key is not None and not re.fullmatch(
+        r"[A-Za-z0-9_.:-]{1,128}", idempotency_key
+    ):
+        raise ApiError(400, "invalid_request", "The Idempotency-Key header is invalid.")
+
     if not jobs.reserve():
         raise ApiError(429, "capacity_exceeded", "The local scan queue is full.", retry=True)
     job_id = uuid4()
     path = jobs.upload_path(job_id)
-    submitted = False
+    keep_local = False
     try:
         with anyio.fail_after(jobs.settings.upload_timeout_seconds):
-            await _receive_upload(request, path, jobs.settings.max_upload_bytes)
-        job = await jobs.submit(job_id)
-        submitted = True
-        response.headers["Location"] = f"/api/v1/scans/{job_id}"
+            archive_sha256 = await _receive_upload(request, path, jobs.settings.max_upload_bytes)
+        if jobs.queue is not None:
+            job = await jobs.submit_async(
+                job_id,
+                owner,
+                path,
+                archive_sha256,
+                idempotency_key=idempotency_key,
+            )
+        else:
+            job = await jobs.submit(
+                job_id,
+                owner,
+                archive_sha256=archive_sha256,
+                idempotency_key=idempotency_key,
+            )
+            keep_local = job.id == job_id
+        response.headers["Location"] = f"/api/v1/scans/{job.id}"
         return job
     except TimeoutError:
         raise ApiError(408, "upload_timeout", "The upload exceeded its time budget.") from None
@@ -315,7 +390,7 @@ async def create_scan(request: Request, response: Response, jobs: Manager) -> Jo
     except ClientDisconnect:
         raise ApiError(400, "upload_disconnected", "The upload was interrupted.") from None
     finally:
-        if not submitted:
+        if not keep_local:
             try:
                 with anyio.CancelScope(shield=True), suppress(OSError):
                     await anyio.Path(path).unlink(missing_ok=True)
@@ -323,62 +398,253 @@ async def create_scan(request: Request, response: Response, jobs: Manager) -> Jo
                 jobs.release()
 
 
-async def _record(id: UUID4, jobs: JobManager) -> JobRecord:
+def _scan_missing() -> ApiError:
+    return ApiError(404, "scan_not_found", "The scan does not exist or has expired.")
+
+
+@router.get("/scans", response_model=ScanHistory, responses=_RESULT_ERRORS)
+async def scan_history(
+    jobs: Manager,
+    owner: Owner,
+    cursor: UUID4 | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> ScanHistory:
+    if jobs.repository is None:
+        return ScanHistory(persistent=False)
+    history = await jobs.repository.history(owner, cursor, limit)
+    if jobs.queue is not None and jobs.artifacts is not None:
+        updated: list[JobStatus] = []
+        for scan in history.scans:
+            if scan.state in {JobState.QUEUED, JobState.RUNNING}:
+                with suppress(ArtifactStorageError, ScanRepositoryError):
+                    reconciled = await reconcile_scan(
+                        owner,
+                        scan.id,
+                        repository=jobs.repository,
+                        artifacts=jobs.artifacts,
+                        queue=jobs.queue,
+                        stale_scan_seconds=jobs.settings.stale_scan_seconds,
+                    )
+                    if reconciled is not None:
+                        scan = reconciled.status
+            updated.append(scan)
+        return history.model_copy(update={"scans": tuple(updated)})
+    return history
+
+
+async def _record(id: UUID4, jobs: JobManager, owner: str) -> JobRecord | StoredScan:
+    if jobs.repository is not None:
+        status = await jobs.repository.get(owner, id)
+        if status is None:
+            raise _scan_missing()
+        if (
+            jobs.queue is not None
+            and jobs.artifacts is not None
+            and status.state in {JobState.QUEUED, JobState.RUNNING}
+        ):
+            with suppress(ArtifactStorageError, ScanRepositoryError):
+                reconciled = await reconcile_scan(
+                    owner,
+                    id,
+                    repository=jobs.repository,
+                    artifacts=jobs.artifacts,
+                    queue=jobs.queue,
+                    stale_scan_seconds=jobs.settings.stale_scan_seconds,
+                )
+                if reconciled is not None:
+                    status = reconciled.status
+        return JobRecord(status, owner)
     record = await jobs.store.get(id)
-    if record is None:
-        raise ApiError(404, "scan_not_found", "The scan does not exist or has expired.")
-    return record
+    if record is not None:
+        if record.owner != owner:
+            raise _scan_missing()
+        return record
+    if jobs.artifacts and (stored := await jobs.artifacts.get(owner, id)):
+        return stored
+    raise _scan_missing()
 
 
 @router.get("/scans/{id}", response_model=JobStatus, responses=_RESULT_ERRORS)
-async def scan_status(id: UUID4, jobs: Manager) -> JobStatus:
-    return (await _record(id, jobs)).status
+async def scan_status(id: UUID4, jobs: Manager, owner: Owner) -> JobStatus:
+    return (await _record(id, jobs, owner)).status
 
 
-async def _result(id: UUID4, jobs: JobManager, artifact: Artifact) -> Response:
-    record = await _record(id, jobs)
+@router.delete("/scans/{id}", status_code=204, responses=_RESULT_ERRORS)
+async def delete_scan(id: UUID4, jobs: Manager, owner: Owner) -> Response:
+    if jobs.repository is not None:
+        status = await jobs.repository.get(owner, id, for_deletion=True)
+        if status is None:
+            raise _scan_missing()
+        if status.state in {JobState.QUEUED, JobState.RUNNING}:
+            raise ApiError(
+                409, "scan_in_progress", "Wait for the scan to finish before deleting it."
+            )
+        try:
+            await jobs.repository.begin_delete(owner, id)
+        except ScanStateConflict:
+            raise _scan_missing() from None
+        assert jobs.artifacts is not None
+        await jobs.artifacts.delete(owner, id)
+        if jobs.queue is not None:
+            await jobs.artifacts.delete_source(owner, id)
+        await jobs.repository.finish_delete(owner, id)
+        return Response(status_code=204)
+    record = await _record(id, jobs, owner)
+    if record.status.state in {JobState.QUEUED, JobState.RUNNING}:
+        raise ApiError(409, "scan_in_progress", "Wait for the scan to finish before deleting it.")
+    if jobs.artifacts:
+        await jobs.artifacts.delete(owner, id)
+    if isinstance(jobs.store, MemoryJobStore):
+        jobs.store.forget(id)
+    elif not jobs.artifacts:
+        raise ApiError(409, "deletion_unavailable", "This job store does not support deletion.")
+    return Response(status_code=204)
+
+
+async def _report_payload(id: UUID4, jobs: JobManager, owner: str, artifact: Artifact) -> bytes:
+    record = await _record(id, jobs, owner)
     if record.status.state in {JobState.QUEUED, JobState.RUNNING}:
         raise ApiError(409, "result_not_ready", "The scan is still being processed.", retry=True)
-    payload = record.reports.get(artifact)
+    if jobs.repository is not None and artifact in record.status.available_results:
+        assert jobs.artifacts is not None
+        stored = await jobs.artifacts.get(owner, id)
+        payload = await jobs.artifacts.report(owner, stored, artifact) if stored else None
+    elif isinstance(record, StoredScan):
+        assert jobs.artifacts is not None
+        payload = await jobs.artifacts.report(owner, record, artifact)
+    else:
+        payload = record.reports.get(artifact)
     if payload is None:
         raise ApiError(409, "result_unavailable", "This result is unavailable for the scan.")
-    return Response(payload, media_type="application/json")
+    return payload
+
+
+async def _result(id: UUID4, jobs: JobManager, owner: str, artifact: Artifact) -> Response:
+    return Response(await _report_payload(id, jobs, owner, artifact), media_type="application/json")
 
 
 @router.get("/scans/{id}/findings", response_model=FindingsResponse, responses=_RESULT_ERRORS)
-async def findings(id: UUID4, jobs: Manager) -> Response:
-    return await _result(id, jobs, Artifact.FINDINGS)
+async def findings(id: UUID4, jobs: Manager, owner: Owner) -> Response:
+    return await _result(id, jobs, owner, Artifact.FINDINGS)
+
+
+def _finding_guidance(
+    payload: bytes, finding_id: str, corpus_directory: Path
+) -> FindingGuidanceResponse:
+    from .finding_guidance import guidance_for_findings
+    from .retrieval import open_index
+
+    report = FindingsResponse.model_validate_json(payload)
+    finding = next((item for item in report.findings if item.finding_id == finding_id), None)
+    if finding is None:
+        raise ApiError(404, "finding_not_found", "This finding is unavailable for the scan.")
+    try:
+        index = open_index(corpus_directory)
+    except (CorpusError, OSError):
+        raise ApiError(
+            503,
+            "corpus_unavailable",
+            "The local standards corpus is unavailable. Build or refresh its index and retry.",
+        ) from None
+    (row,) = guidance_for_findings(index, [finding])["findings"]
+    return FindingGuidanceResponse.model_validate(row)
+
+
+@router.get(
+    "/scans/{id}/findings/{finding_id}/guidance",
+    response_model=FindingGuidanceResponse,
+    response_model_exclude_unset=True,
+    responses={
+        **_RESULT_ERRORS,
+        429: _ERRORS[429],
+        503: {"model": ErrorResponse, "description": "The local standards index is unavailable."},
+    },
+)
+async def finding_guidance(
+    id: UUID4,
+    finding_id: Annotated[str, ApiPath(pattern=r"^ecdat-[0-9a-f]{16}$")],
+    request: Request,
+    jobs: Manager,
+    owner: Owner,
+) -> FindingGuidanceResponse:
+    payload = await _report_payload(id, jobs, owner, Artifact.FINDINGS)
+    capacity = request.app.state.guidance_capacity
+    try:
+        capacity.acquire_nowait()
+    except anyio.WouldBlock:
+        raise ApiError(
+            429, "guidance_busy", "The local guidance reader is busy. Retry.", retry=True
+        ) from None
+    try:
+        return await anyio.to_thread.run_sync(
+            _finding_guidance, payload, finding_id, jobs.settings.corpus_directory
+        )
+    finally:
+        capacity.release()
 
 
 @router.get("/scans/{id}/assessment", response_model=AssessmentResponse, responses=_RESULT_ERRORS)
-async def assessment(id: UUID4, jobs: Manager) -> Response:
-    return await _result(id, jobs, Artifact.ASSESSMENT)
+async def assessment(id: UUID4, jobs: Manager, owner: Owner) -> Response:
+    return await _result(id, jobs, owner, Artifact.ASSESSMENT)
 
 
 @router.get("/scans/{id}/graph", response_model=GraphReport, responses=_RESULT_ERRORS)
-async def graph(id: UUID4, jobs: Manager) -> Response:
-    return await _result(id, jobs, Artifact.GRAPH)
+async def graph(id: UUID4, jobs: Manager, owner: Owner) -> Response:
+    return await _result(id, jobs, owner, Artifact.GRAPH)
 
 
 @router.get("/scans/{id}/cbom", response_model=CbomResponse, responses=_RESULT_ERRORS)
-async def cbom(id: UUID4, jobs: Manager) -> Response:
-    return await _result(id, jobs, Artifact.CBOM)
+async def cbom(id: UUID4, jobs: Manager, owner: Owner) -> Response:
+    return await _result(id, jobs, owner, Artifact.CBOM)
 
 
 def create_app(
     settings: ApiSettings | None = None,
     *,
     store: JobStore | None = None,
+    artifacts: S3Artifacts | None = None,
+    repository: DynamoScanRepository | None = None,
+    queue: SqsScanQueue | None = None,
     processor: Processor = process_archive,
+    verify_token: VerifyToken | None = None,
 ) -> FastAPI:
     config = settings if settings is not None else ApiSettings.from_env()
+
+    persistent = config.dynamodb_enabled or repository is not None
+    has_artifacts = config.s3_enabled or artifacts is not None
+    async_queue = config.sqs_enabled or queue is not None
+    if store is not None and (persistent or has_artifacts or async_queue):
+        raise ValueError("Cloud persistence cannot be combined with a custom local job store")
+    if persistent and not has_artifacts:
+        raise ValueError("DynamoDB persistence requires S3 to retain report payloads")
+    if async_queue and (not persistent or not has_artifacts):
+        raise ValueError("SQS scan processing requires both S3 and DynamoDB persistence")
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         with tempfile.TemporaryDirectory(prefix="qyphra-api-") as directory:
             job_store = store if store is not None else MemoryJobStore(config.retained_jobs)
-            jobs = JobManager(config, Path(directory), job_store, processor)
+            artifact_store = artifacts
+            if artifact_store is None and config.s3_enabled:
+                artifact_store = await anyio.to_thread.run_sync(S3Artifacts, config)
+            scan_repository = repository
+            if scan_repository is None and config.dynamodb_enabled:
+                scan_repository = await anyio.to_thread.run_sync(DynamoScanRepository, config)
+            scan_queue = queue
+            if scan_queue is None and config.sqs_enabled:
+                scan_queue = await anyio.to_thread.run_sync(SqsScanQueue, config)
+            jobs = JobManager(
+                config,
+                Path(directory),
+                job_store,
+                processor,
+                artifact_store,
+                scan_repository,
+                scan_queue,
+            )
             application.state.jobs = jobs
+            application.state.guidance_capacity = anyio.Semaphore(1)
+            application.state.auth_capacity = anyio.CapacityLimiter(4)
             try:
                 yield
             finally:
@@ -396,11 +662,49 @@ def create_app(
     application.add_middleware(
         LocalCors,
         allow_origins=list(config.cors_origins),
-        allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Content-Type", "Authorization", "Idempotency-Key"],
         expose_headers=["Location", "Retry-After"],
     )
     application.add_middleware(LocalRequests, origins=config.cors_origins)
+
+    @application.exception_handler(ArtifactStorageError)
+    async def storage_error(_: Request, exc: ArtifactStorageError) -> JSONResponse:
+        return _error(
+            ApiError(503, "artifact_storage_unavailable", "Try again shortly.", retry=True)
+        )
+
+    @application.exception_handler(QueueError)
+    async def queue_error(_: Request, exc: QueueError) -> JSONResponse:
+        return _error(
+            ApiError(
+                503,
+                "queue_unavailable",
+                "Scan queue is temporarily unavailable. Try again.",
+                retry=True,
+            )
+        )
+
+    @application.exception_handler(IdempotencyConflictError)
+    async def idempotency_error(_: Request, exc: IdempotencyConflictError) -> JSONResponse:
+        return _error(
+            ApiError(
+                409,
+                "idempotency_conflict",
+                "Idempotency key was already used for a different archive.",
+            )
+        )
+
+    @application.exception_handler(ScanRepositoryError)
+    async def repository_error(_: Request, exc: ScanRepositoryError) -> JSONResponse:
+        return _error(
+            ApiError(
+                503,
+                "scan_metadata_unavailable",
+                "Scan metadata is unavailable. Try again.",
+                retry=True,
+            )
+        )
 
     @application.exception_handler(ApiError)
     async def api_error(_: Request, exc: ApiError) -> JSONResponse:
@@ -426,6 +730,9 @@ def create_app(
         return _error(ApiError(500, "internal_error", "The request could not be processed."))
 
     application.include_router(router)
+    application.state.verify_token = (
+        verify_token if verify_token is not None else configured_verifier()
+    )
     return application
 
 

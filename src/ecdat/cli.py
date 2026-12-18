@@ -77,11 +77,24 @@ def build_parser(*, prog: str = "qyphra") -> argparse.ArgumentParser:
     ):
         operation = actions.add_parser(action, help=help_text)
         operation.add_argument("sources", nargs="*", metavar="SOURCE_ID")
+    worker = subparsers.add_parser("worker", help="run the SQS asynchronous scan worker")
+    worker.add_argument("--concurrency", type=int, default=None)
+    worker.add_argument("--once", action="store_true")
+    worker.add_argument("--reconcile-dlq", action="store_true")
     return parser
 
 
 def main(*, prog: str = "qyphra") -> int:
     args = build_parser(prog=prog).parse_args()
+    if args.command == "worker":
+        from .api_worker import main as worker_main
+
+        return worker_main(
+            [],
+            concurrency=args.concurrency,
+            once=args.once,
+            reconcile_dlq=args.reconcile_dlq,
+        )
     if args.command == "corpus":
         from .corpus import ingest, load_manifest
         from .corpus_fetch import CorpusError

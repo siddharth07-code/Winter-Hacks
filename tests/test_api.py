@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import stat
 import threading
 import time
@@ -15,15 +16,27 @@ from httpx2 import Response
 from pydantic import ValidationError
 from starlette.types import Message, Scope
 
-from ecdat.api import create_app
+from ecdat.api import create_app as application
 from ecdat.api_engine import JobOutcome, process_archive
 from ecdat.api_jobs import MemoryJobStore
 from ecdat.api_models import ApiSettings, Artifact
+from ecdat.corpus import ingest
+from ecdat.finding_evidence import load_findings
+from ecdat.finding_guidance import guidance_for_findings
+from ecdat.retrieval import build_index, open_index
 from ecdat.scanner import scan_path
 
 _SCANS = "/api/v1/scans"
 _BASE_URL = "http://127.0.0.1:8000"
 _SOURCE = "import hashlib\nhashlib.md5(b'fixture')\n"
+
+
+def create_app(*args, **kwargs) -> FastAPI:
+    return application(
+        *args,
+        verify_token=lambda token: "fixture-owner" if token == "fixture-access" else None,
+        **kwargs,
+    )
 
 
 def _zip(files: dict[str, str]) -> bytes:
@@ -35,7 +48,7 @@ def _zip(files: dict[str, str]) -> bytes:
 
 
 def _client(app: FastAPI) -> TestClient:
-    return TestClient(app, base_url=_BASE_URL)
+    return TestClient(app, base_url=_BASE_URL, headers={"Authorization": "Bearer fixture-access"})
 
 
 def _submit(client: TestClient, data: bytes, *, filename: str = "project.zip") -> Response:
@@ -53,6 +66,95 @@ def _poll(client: TestClient, url: str, states: set[str] | None = None) -> dict:
             return job
         time.sleep(0.01)
     pytest.fail(f"Job did not reach {expected}: {job}")
+
+
+def test_guidance_uses_public_findings_and_recovers_when_index_is_built(tmp_path: Path) -> None:
+    source = """\
+import ssl
+from cryptography.hazmat.primitives.asymmetric import rsa
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+context.minimum_version = ssl.TLSVersion.TLSv1
+rsa.generate_private_key(public_exponent=65537, key_size=1537)
+"""
+    corpus = tmp_path / "corpus"
+    with _client(create_app(ApiSettings(corpus_directory=corpus))) as client:
+        scan = _submit(client, _zip({"app.py": source})).headers["Location"]
+        assert _poll(client, scan)["state"] == "completed"
+        public = client.get(f"{scan}/findings")
+        assert "1537" not in public.text
+        saved = tmp_path / "findings.json"
+        saved.write_bytes(public.content)
+        tls, rsa = load_findings(saved)
+        tls_url = f"{scan}/findings/{tls.finding_id}/guidance"
+        unavailable = client.get(tls_url)
+        assert unavailable.status_code == 503
+        assert unavailable.json()["error"]["code"] == "corpus_unavailable"
+        assert str(corpus) not in unavailable.text
+        assert client.get(f"{scan}/findings").json() == public.json()
+
+        rfc = (
+            b"Request for Comments: 9325\n"
+            b"1.  Introduction\n3.  Recommendations\n3.1.  Protocol Versions\n"
+            b"3.1.1.  SSL/TLS Protocol Versions\n"
+            b"Implementations MUST NOT negotiate TLS version 1.0.\n"
+        )
+        ingest(corpus, ["rfc-9325"], fetch=lambda _: rfc)
+        build_index(corpus)
+        cli = json.loads(json.dumps(guidance_for_findings(open_index(corpus), [tls, rsa])))[
+            "findings"
+        ]
+        response = client.get(tls_url)
+        assert response.status_code == 200
+        assert response.json() == cli[0]
+        assert cli[0]["observation"]["negotiated_version"] is None
+        assert cli[0]["evidence"][0]["section_id"] == "3.1.1"
+        response = client.get(f"{scan}/findings/{rsa.finding_id}/guidance")
+        assert response.status_code == 200
+        assert response.json() == cli[1]
+        assert cli[1]["reason"] == "rsa_size_unknown"
+        assert "modulus length in bits" in cli[1]["action"] and "1537" not in response.text
+
+        empty = _submit(client, _zip({"app.py": "print('hello')"})).headers["Location"]
+        assert _poll(client, empty)["state"] == "completed"
+        assert client.get(f"{empty}/findings").json()["findings"] == []
+        missing = client.get(f"{empty}/findings/{tls.finding_id}/guidance")
+        assert missing.status_code == 404 and missing.json()["error"]["code"] == "finding_not_found"
+
+
+def test_public_source_excerpts_only_contain_scanner_vocabulary() -> None:
+    secret = "argument-leak-canary"
+    identifier = "receiver_leak_canary"
+    files = {
+        "fixtures/hashes.js": (
+            f"const {identifier} = require('crypto');\n"
+            f"{identifier}.createHash('md5').update('{secret}');\n"
+            f"{identifier}.createHmac('md5', /* {secret} */ Buffer.from("
+            f"'{secret}<script>\\u0061</script>' + '{'x' * 400}'));\n"
+        ),
+        "src/crypto.py": (
+            f"hashlib.sha1(b'{secret}')\n"
+            f"{identifier}.rsa.generate_private_key(public_exponent=65537, key_size=1537)\n"
+        ),
+    }
+    with _client(create_app()) as client:
+        scan = _submit(client, _zip(files)).headers["Location"]
+        assert _poll(client, scan)["state"] == "completed"
+        report = client.get(f"{scan}/findings")
+        assert report.status_code == 200
+        findings = {(item["file"], item["line"]): item for item in report.json()["findings"]}
+        assert [item["evidence"] for item in findings.values()] == [
+            "hashing(MD5, [redacted])",
+            "authentication(MD5, [redacted])",
+            "hashing(SHA-1, [redacted])",
+            "key_generation(RSA, [redacted])",
+        ]
+        assert findings["fixtures/hashes.js", 3]["metadata"]["source_operation"] == "createHmac"
+        assert findings["src/crypto.py", 2]["library"] == "unresolved Python library"
+        assert "1537" not in report.text and "65537" not in report.text
+        for response in (report, client.get(f"{scan}/assessment"), client.get(f"{scan}/cbom")):
+            assert response.status_code == 200
+            for canary in (secret, identifier, "<script>", "x" * 30):
+                assert canary not in response.text
 
 
 def test_health_openapi_and_local_browser_guards() -> None:
@@ -85,7 +187,7 @@ def test_health_openapi_and_local_browser_guards() -> None:
             _SCANS,
             headers={
                 "Origin": "http://localhost:5173",
-                "Access-Control-Request-Method": "DELETE",
+                "Access-Control-Request-Method": "PATCH",
             },
         )
         assert invalid_preflight.status_code == 400
@@ -383,7 +485,11 @@ def test_interrupted_stream_removes_staging_file_and_releases_slot(
             "scheme": "http",
             "path": _SCANS,
             "query_string": b"",
-            "headers": [(b"host", b"localhost:8000"), (b"content-type", b"application/zip")],
+            "headers": [
+                (b"host", b"localhost:8000"),
+                (b"content-type", b"application/zip"),
+                (b"authorization", b"Bearer fixture-access"),
+            ],
         }
         assert client.portal is not None
         client.portal.call(app, scope, receive, send)
@@ -534,6 +640,23 @@ def test_terminal_retention_and_result_budget() -> None:
         newest = _submit(client, data).headers["location"]
         assert _poll(client, newest)["state"] == "partial"
         assert client.get(previous).json()["error"]["code"] == "scan_not_found"
+
+
+def test_default_jobs_and_reports_expire_on_restart() -> None:
+    app = create_app()
+    with _client(app) as client:
+        url = _submit(client, _zip({"app.py": _SOURCE})).headers["location"]
+        assert _poll(client, url)["state"] == "completed"
+        assert client.get(f"{url}/findings").status_code == 200
+        staging = app.state.jobs.directory
+        assert not list(staging.iterdir())
+
+    assert not staging.exists()
+    with _client(app) as client:
+        for endpoint in (url, f"{url}/findings"):
+            response = client.get(endpoint)
+            assert response.status_code == 404
+            assert response.json()["error"]["code"] == "scan_not_found"
 
 
 def test_worker_exception_is_sanitized_and_worker_recovers() -> None:
