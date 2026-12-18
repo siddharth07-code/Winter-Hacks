@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { Experience } from "@/components/landing/experience";
 import { OrbitalCta } from "@/components/landing/orbital-cta";
 import { CorePoster } from "@/components/landing/poster";
@@ -29,8 +30,11 @@ export default function Landing() {
           <p className={styles.heroDescription}>Discover. Assess. Evolve.</p>
           <p className={styles.heroPromise}>The quantum era awaits.</p>
           <div className={styles.heroActions}>
-            <OrbitalCta href="/workspace/new" label="Start a scan" />
-            <Link className={styles.sampleAuditLink} href="/workspace/sample">Try a sample audit</Link>
+            <OrbitalCta href="/workspace/new" label="Start a scan" satin />
+            <Link className={styles.sampleAuditLink} href="/workspace/sample">
+              <span>Explore sample</span>
+              <ArrowRight size={16} strokeWidth={1.55} aria-hidden="true" />
+            </Link>
           </div>
         </div>
       </section>

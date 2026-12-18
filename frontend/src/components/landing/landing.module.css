@@ -95,14 +95,23 @@
   gap: .65rem 1.25rem; margin-top: clamp(1.25rem, 2.7vw, 1.9rem);
 }
 .heroActions .orbitalLink { margin-top: 0; }
-.sampleAuditLink {
-  display: inline-flex; align-items: center; justify-content: center; min-height: 50px;
-  padding-inline: 1.3rem; pointer-events: auto; border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--champagne) 62%, var(--scene-bg));
-  background: color-mix(in srgb, var(--scene-bg) 84%, transparent);
-  color: var(--champagne); font-size: .95rem; font-weight: 550;
+.heroActions :is(.orbitalCapsule, .sampleAuditLink) {
+  display: inline-flex; align-items: center; justify-content: space-between;
+  width: 196px; min-height: 50px; padding-inline: 20px; gap: .72rem;
+  border-radius: 13px; font-size: .95rem; font-weight: 600; line-height: 1.15;
 }
-.sampleAuditLink:hover { border-color: var(--champagne); color: var(--ink); }
+.sampleAuditLink {
+  pointer-events: auto; border: 1px solid #9f875b;
+  background: linear-gradient(168deg, rgb(28 34 31 / .84), rgb(9 13 12 / .88));
+  color: var(--champagne);
+  box-shadow: inset 0 1px 0 rgb(216 183 125 / .09);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.sampleAuditLink > svg { flex: none; }
+.sampleAuditLink:hover {
+  border-color: var(--champagne);
+  box-shadow: inset 0 0 0 1px rgb(216 183 125 / .16);
+}
 .sampleAuditLink:focus-visible { outline-color: var(--champagne); }
 
 .orbitalLink {
@@ -163,6 +172,31 @@
 .orbitalInscription, .orbitalArrow { position: relative; }
 .orbitalInscription { text-shadow: 0 1px 0 #fff5d49c; }
 .orbitalArrow { flex: none; color: inherit; filter: drop-shadow(0 1px 0 #fff5d49c); }
+
+.heroActions .satinLink { border-radius: 13px; }
+.satinLink .orbitalCapsule {
+  color: #241b13;
+  box-shadow: inset 0 1px 0 #fff2d1a8, inset 0 -1px 0 #8c6c4c73, 0 2px 6px #05080669;
+}
+.satinLink .orbitalCapsule::before {
+  border-radius: inherit;
+  background: linear-gradient(157deg, #ead6ad 0%, #d8bd91 51%, #c5a777 100%);
+  box-shadow: none;
+}
+.satinLink .orbitalCapsule::after {
+  inset: 1px; border-radius: 12px;
+  background: linear-gradient(115deg, transparent 28%, #fff5de28 50%, transparent 72%) 100% 0 / 220% 100%;
+  box-shadow: inset 0 1px 0 #fdf0ce7a;
+}
+.satinLink .orbitalInscription { text-shadow: none; }
+.satinLink .orbitalArrow { filter: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .hero:not([inert]) .satinLink .orbitalCapsule::after {
+    animation: satinReflection 6.8s ease-in-out infinite alternate;
+  }
+}
+@keyframes satinReflection { to { background-position: 0 0; } }
 
 .editorial { margin-bottom: clamp(7rem, 18vh, 13rem); }
 .chapterCopy { max-width: 37rem; }
@@ -234,5 +268,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stage canvas, .poster, .title { transition: none; }
+  .stage canvas, .poster, .title, .sampleAuditLink { transition: none; }
 }

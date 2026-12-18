@@ -343,7 +343,7 @@ test("steady 30 Hz keeps the idle hero quality after reload and a sample audit",
     await expect(canvas).toHaveCSS("opacity", "1");
   }
   await checkIdleQuality();
-  await page.getByRole("link", { name: "Try a sample audit" }).press("Enter");
+  await page.getByRole("link", { name: "Explore sample" }).press("Enter");
   await expect(page).toHaveURL(/\/workspace\/sample$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/$/);
@@ -399,9 +399,10 @@ test("missing WebGL keeps scene navigation and the scan entry point functional",
   await page.goto("/");
   await expect(page.locator("[data-poster='core']")).toBeVisible();
   await expect(page.locator(stageSelector).locator("canvas")).toBeHidden();
+  await expect(page.locator(stageSelector)).not.toHaveAttribute("data-wordmark", "pending");
   await page.keyboard.press("ArrowDown");
   await expect(page.getByRole("heading", { name: "Map your cryptography." })).toBeVisible();
   await page.keyboard.press("ArrowUp");
   await page.getByRole("link", { name: "Start a scan" }).click();
-  await expect(page).toHaveURL(/\/workspace\/new$/);
+  await expect(page).toHaveURL(/\/login\?next=%2Fworkspace%2Fnew$/);
 });
