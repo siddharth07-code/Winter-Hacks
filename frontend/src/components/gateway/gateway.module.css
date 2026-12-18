@@ -1,0 +1,88 @@
+:global(body):has(.gateway) :global(.site-footer) { display:none }
+.gateway {
+  --serif: Baskerville, "Iowan Old Style", Georgia, "Times New Roman", serif;
+  display:grid;
+  grid-template-columns: 65% 35%;
+  min-height:100svh;
+  background:#070907;
+  color:#f9eddb;
+  font-size:clamp(16px,1.2vw,22px);
+  line-height:1.45;
+}
+.art, .access { position:relative }
+.art canvas { position:absolute; inset:0; width:100%; height:100% }
+.brand {
+  position:absolute; top:4.2%; left:6%;
+  font:700 clamp(32px,2.7vw,58px)/1 var(--font-sans);
+  letter-spacing:-.075em;
+}
+.brand span { color:#82c49e }
+.caption { position:absolute; left:8.35%; bottom:10.7%; }
+.caption p:first-child {
+  display:flex; gap:1.2em; align-items:center;
+  color:#ffd38b; font-weight:600; font-size:.8em;
+  letter-spacing:.2em; text-transform:uppercase;
+}
+.caption p:first-child::after { content:""; width:2.8em; height:1px; background:#bf9357 }
+.caption p:nth-child(2), .main h1 {
+  font:400 clamp(36px,3.52vw,86px)/1.05 var(--serif);
+  letter-spacing:-.025em;
+}
+.caption p:nth-child(2) { margin:.45em 0 .28em }
+.caption em { color:#de985b; font-size:1.12em }
+.caption p:last-child, .main { color:#cfc5b8 }
+.access {
+  border-left:1px solid #33332c;
+  display:grid; place-items:center; padding:5.6em 11% 6.5em;
+  background:#060806;
+}
+.home, .bottom, .gateway button, .field { display:flex; align-items:center; justify-content:center; gap:.65em }
+.home { position:absolute; top:4%; right:11%; font-size:.86em; min-height:44px }
+.main { width:100%; text-align:center; min-width:0 }
+.main h1 { color:#fff2df; outline:none; text-wrap:balance }
+.main > p { margin-top:.66em }
+.main form { margin-top:2.3em }
+.field, .primary {
+  height:clamp(52px,3.75vw,74px); width:100%;
+  border:1px solid #50422e; border-radius:.74em;
+  padding:0 1.05em; color:#f6ebda;
+}
+.field { gap:.85em; background:#090b09; font-size:.95em }
+.field + .field { margin-top:.82em }
+.field:focus-within { border-color:#eac181 }
+.field input { min-width:0; flex:1; outline:none }
+.field input::placeholder { color:#c9c0b4 }
+.field button { width:44px; height:44px; margin-right:-.55em }
+.gateway svg { stroke-width:1.7; flex:none }
+.forgot, .bottom button { color:#ffcf82; font-weight:500; min-height:44px }
+.forgot { font-size:.9em; margin:.48em .45em 0 auto }
+.primary {
+  margin-top:1.75em; background:linear-gradient(156deg,#efc285,#f8d5a0 36%,#dfb076 69%,#9a6838);
+  color:#160e04; font-weight:650; border-color:#f1cc93;
+  box-shadow:inset 0 1px 1px #ffedc653;
+}
+.bottom { margin-top:2.68em; padding-top:1.6em; border-top:1px solid #373124; font-size:.95em; flex-wrap:wrap }
+.main form p { margin-top:1em; font-size:.9em }
+.main [role=alert] { color:#ffaf9a }
+.gateway button:hover, .home:hover { filter:brightness(1.12) }
+.gateway :is(a,button):focus-visible { outline:2px solid #ffd28d; outline-offset:3px }
+@media (max-width:1200px) {
+  .access { padding-inline:7% }
+  .home { right:7% }
+  .bottom { gap:.4em; font-size:.9em }
+}
+@media (max-width:900px) {
+  .gateway { grid-template-columns:55% 45% }
+}
+@media (max-width:730px) {
+  .gateway { display:flex; flex-direction:column; position:relative }
+  .art { height:clamp(240px,38svh,370px) }
+  .brand { top:18px; font-size:27px }
+  .caption { left:6%; bottom:6%; font-size:clamp(11px,2.8vw,14px); text-shadow:0 1px 5px black }
+  .caption p:nth-child(2) { font-size:clamp(24px,6.4vw,36px) }
+  .access { position:static; flex:1; padding:2em 6%; border:0; border-top:1px solid #33332c }
+  .home { top:10px; right:6%; text-shadow:0 1px 4px black }
+  .main { max-width:430px }
+  .main form, .bottom, .primary { margin-top:1.2em }
+  .bottom { padding-top:.8em }
+}
