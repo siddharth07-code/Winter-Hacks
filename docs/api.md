@@ -363,8 +363,8 @@ Enable durable distributed scan execution using S3, DynamoDB, and Amazon SQS
    with an optional `Idempotency-Key` header.
 2. FastAPI authenticates the caller via the verified Cognito access token (`sub`).
 3. FastAPI streams the upload to a temporary local file, computes its SHA-256
-   digest, and uploads the private ZIP to S3 at
-   `users/{sha256(verified Cognito sub)}/scans/{scan UUID}/source.zip`
+   digest, and uploads the private ZIP to S3 under the dedicated staging prefix
+   `staging/users/{sha256(verified Cognito sub)}/scans/{scan UUID}/source.zip`
    with SSE-S3 (`AES256`) encryption, then removes the local temporary file and
    releases its upload slot immediately.
 4. FastAPI writes a `queued` scan record to DynamoDB (`qyphra-scans`) storing
@@ -383,11 +383,17 @@ Enable durable distributed scan execution using S3, DynamoDB, and Amazon SQS
 8. A heartbeat thread extends SQS visibility (`ChangeMessageVisibility` to 900s)
    and renews the DynamoDB lease while `process_archive` runs the existing
    scanner, assessment, dependency graph, and CBOM engines.
-9. The worker persists `reports.bin` privately in S3 (`AES256`), commits the
-   terminal status (`completed`, `partial`, or deterministic `failed`) in
-   DynamoDB conditioned on `lease_token`, deletes `source.zip` best-effort, and
-   deletes the SQS message only after durable completion.
-10. The frontend polls `GET /api/v1/scans/{id}` and fetches reports from the
+9. The worker persists reports privately to an immutable, attempt-specific S3 key
+   `users/{sha256(verified Cognito sub)}/scans/{scan UUID}/attempts/{lease_token}/reports.bin`
+   (`AES256`), atomically publishes that `report_key` with terminal status
+   (`completed`, `partial`, or deterministic `failed`) in DynamoDB conditioned on
+   the active `lease_token`, performs version-aware cleanup of `source.zip`
+   (deleting all versions and delete markers, queuing transient failures for
+   background retry), and deletes the SQS message only after durable completion.
+10. A periodic background recovery loop inside `ecdat.api_worker` retries
+    deferred `source.zip` cleanups and performs bounded DLQ reconciliation on
+    `qyphra-scan-dlq` independently of frontend polling.
+11. The frontend polls `GET /api/v1/scans/{id}` and fetches reports from the
     existing `/findings`, `/assessment`, `/graph`, `/cbom`, and `/guidance` APIs.
 
 #### Environment configuration
@@ -416,6 +422,9 @@ Additional tunable settings (all optional with production defaults):
 - `QYPHRA_API_SQS_BACKOFF_BASE_SECONDS=15` and
   `QYPHRA_API_SQS_BACKOFF_MAX_SECONDS=900` (exponential retry backoff bounds).
 - `QYPHRA_API_SQS_READ_TIMEOUT=25` (SDK read timeout; must exceed 20s long poll).
+- `QYPHRA_API_SQS_DLQ_RECONCILE_INTERVAL=60` (periodic background DLQ and cleanup interval in seconds).
+- `QYPHRA_API_SQS_DLQ_RECONCILE_MAX_MESSAGES=10` (maximum DLQ messages reconciled per tick).
+- `QYPHRA_API_SOURCE_CLEANUP_RETRY_LIMIT=5` (maximum deferred `source.zip` cleanup retries per scan).
 - `QYPHRA_API_STALE_SCAN_SECONDS=120` (age before reconciling un-enqueued scans).
 - `QYPHRA_API_WORKER_SHUTDOWN_GRACE_SECONDS=30` (graceful `SIGTERM` drain window).
 
@@ -445,8 +454,7 @@ IAM user access keys). Both the API role and Worker role enforce tenant
 isolation in application code using verified Cognito subjects and persisted
 DynamoDB records.
 
-**API server runtime role** (staging ZIPs, serving reports, reading/creating scan
-records, enqueuing jobs):
+**API server runtime role** (staging ZIPs, serving reports, cleaning up deleted scan artifacts/versions, reading/creating scan records, enqueuing jobs):
 
 ```json
 {
@@ -457,8 +465,14 @@ records, enqueuing jobs):
       "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
       "Resource": [
         "arn:aws:s3:::qyphra-scan-artifacts-657372248042/users/*/scans/*/reports.bin",
-        "arn:aws:s3:::qyphra-scan-artifacts-657372248042/users/*/scans/*/source.zip"
+        "arn:aws:s3:::qyphra-scan-artifacts-657372248042/users/*/scans/*/attempts/*/reports.bin",
+        "arn:aws:s3:::qyphra-scan-artifacts-657372248042/staging/users/*/scans/*/source.zip"
       ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:DeleteObjectVersion",
+      "Resource": "arn:aws:s3:::qyphra-scan-artifacts-657372248042/staging/users/*/scans/*/source.zip"
     },
     {
       "Effect": "Allow",
@@ -468,8 +482,19 @@ records, enqueuing jobs):
         "StringLike": {
           "s3:prefix": [
             "users/*/scans/*/reports.bin",
-            "users/*/scans/*/source.zip"
+            "users/*/scans/*/attempts/*",
+            "staging/users/*/scans/*/source.zip"
           ]
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucketVersions",
+      "Resource": "arn:aws:s3:::qyphra-scan-artifacts-657372248042",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": "staging/users/*/scans/*/source.zip"
         }
       }
     },
@@ -494,8 +519,9 @@ records, enqueuing jobs):
 ```
 
 **Background worker runtime role** (consuming `qyphra-scan-jobs`, extending
-visibility, reading `source.zip`, publishing `reports.bin`, updating DynamoDB,
-and optional DLQ reconciliation on `qyphra-scan-dlq`):
+visibility, reading and purging `source.zip` versions, publishing immutable
+attempt `reports.bin`, updating DynamoDB, and periodic DLQ reconciliation on
+`qyphra-scan-dlq`):
 
 ```json
 {
@@ -506,8 +532,14 @@ and optional DLQ reconciliation on `qyphra-scan-dlq`):
       "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
       "Resource": [
         "arn:aws:s3:::qyphra-scan-artifacts-657372248042/users/*/scans/*/reports.bin",
-        "arn:aws:s3:::qyphra-scan-artifacts-657372248042/users/*/scans/*/source.zip"
+        "arn:aws:s3:::qyphra-scan-artifacts-657372248042/users/*/scans/*/attempts/*/reports.bin",
+        "arn:aws:s3:::qyphra-scan-artifacts-657372248042/staging/users/*/scans/*/source.zip"
       ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:DeleteObjectVersion",
+      "Resource": "arn:aws:s3:::qyphra-scan-artifacts-657372248042/staging/users/*/scans/*/source.zip"
     },
     {
       "Effect": "Allow",
@@ -517,8 +549,19 @@ and optional DLQ reconciliation on `qyphra-scan-dlq`):
         "StringLike": {
           "s3:prefix": [
             "users/*/scans/*/reports.bin",
-            "users/*/scans/*/source.zip"
+            "users/*/scans/*/attempts/*/reports.bin",
+            "staging/users/*/scans/*/source.zip"
           ]
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucketVersions",
+      "Resource": "arn:aws:s3:::qyphra-scan-artifacts-657372248042",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": "staging/users/*/scans/*/source.zip"
         }
       }
     },
@@ -603,7 +646,24 @@ and optional DLQ reconciliation on `qyphra-scan-dlq`):
 - **Deployment requirements**: Run FastAPI statelessly behind HTTPS/reverse
   proxy with `QYPHRA_API_S3_ENABLED=true`, `QYPHRA_API_DYNAMODB_ENABLED=true`,
   and `QYPHRA_API_SQS_ENABLED=true`, and run one or more independent
-  `ecdat.api_worker` processes with `QYPHRA_SCAN_WORKER_ENABLED=true`. Configure
-  S3 lifecycle expiration rules for `users/*/scans/*/source.zip` (e.g., 1–7 days
-  for abandoned uploads) alongside `reports.bin` retention and DynamoDB TTL on
-  `expires_at`. Keep all SQS queues and S3 buckets private with SSE enabled.
+  `ecdat.api_worker` processes with `QYPHRA_SCAN_WORKER_ENABLED=true`. Keep all
+  SQS queues and S3 buckets private with SSE enabled.
+
+#### Proposed S3 lifecycle configuration (apply after approval)
+
+S3 lifecycle `Prefix` filters do not support wildcards, so staged ZIPs live
+under `staging/` separately from published reports under `users/`:
+
+1. **Rule `expire-staged-source-zips`** (`Prefix: "staging/"`):
+   - `Expiration.Days = 1` (fallback expiry for uploads abandoned before
+     completion; primary SQS retention is 4 days, so increase to `5` days if
+     delayed DLQ recovery should keep raw source past 24 hours).
+   - `NoncurrentVersionExpiration.NoncurrentDays = 1` (purges any retained
+     versioned `source.zip` objects if immediate `DeleteObjectVersion` failed or
+     was denied).
+   - `AbortIncompleteMultipartUpload.DaysAfterInitiation = 1`.
+   - `ExpiredObjectDeleteMarker = true`.
+2. **Rule `expire-scan-reports`** (`Prefix: "users/"`):
+   - Coordinate `Expiration.Days` and `NoncurrentVersionExpiration.NoncurrentDays`
+     with `QYPHRA_API_DYNAMODB_RETENTION_DAYS` (plus `ExpiredObjectDeleteMarker = true`)
+     so orphan attempt artifacts and deleted report versions expire on schedule.

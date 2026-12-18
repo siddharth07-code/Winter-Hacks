@@ -27,6 +27,7 @@ class JobRecord:
     status: JobStatus
     owner: str
     reports: dict[Artifact, bytes] = field(default_factory=dict)
+    report_key: str | None = None
 
 
 class JobStore(Protocol):
@@ -187,6 +188,8 @@ class JobManager:
         try:
             source_key, _ = await self.artifacts.put_source(owner, target_id, upload_path)
         except Exception:
+            with suppress(ArtifactStorageError):
+                await self.artifacts.delete_source(owner, target_id)
             if idempotency_key is not None:
                 with suppress(ScanRepositoryError):
                     await self.repository.release_idempotency(owner, idempotency_key, target_id)

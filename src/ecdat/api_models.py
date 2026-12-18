@@ -80,6 +80,9 @@ class ApiSettings(BaseModel):
     sqs_heartbeat_interval: float = Field(default=60.0, gt=0, le=3600)
     sqs_backoff_base_seconds: int = Field(default=15, ge=1, le=3600)
     sqs_backoff_max_seconds: int = Field(default=900, ge=1, le=43200)
+    sqs_dlq_reconcile_interval: float = Field(default=60.0, gt=0, le=3600)
+    sqs_dlq_reconcile_max_messages: int = Field(default=10, ge=1, le=50)
+    source_cleanup_retry_limit: int = Field(default=5, ge=1, le=50)
     stale_scan_seconds: int = Field(default=120, ge=5, le=86400)
     scan_worker_enabled: bool = False
     worker_shutdown_grace_seconds: float = Field(default=30.0, gt=0, le=600)

@@ -27,7 +27,7 @@ from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import __version__
-from .api_artifacts import ArtifactStorageError, S3Artifacts, StoredScan
+from .api_artifacts import ArtifactStorageError, S3Artifacts, StoredScan, object_key
 from .api_auth import VerifyToken, configured_verifier
 from .api_engine import process_archive
 from .api_jobs import JobManager, JobRecord, JobStore, MemoryJobStore, Processor
@@ -434,13 +434,13 @@ async def scan_history(
 
 async def _record(id: UUID4, jobs: JobManager, owner: str) -> JobRecord | StoredScan:
     if jobs.repository is not None:
-        status = await jobs.repository.get(owner, id)
-        if status is None:
+        persisted = await jobs.repository.get_record(owner, id)
+        if persisted is None:
             raise _scan_missing()
         if (
             jobs.queue is not None
             and jobs.artifacts is not None
-            and status.state in {JobState.QUEUED, JobState.RUNNING}
+            and persisted.status.state in {JobState.QUEUED, JobState.RUNNING}
         ):
             with suppress(ArtifactStorageError, ScanRepositoryError):
                 reconciled = await reconcile_scan(
@@ -452,8 +452,8 @@ async def _record(id: UUID4, jobs: JobManager, owner: str) -> JobRecord | Stored
                     stale_scan_seconds=jobs.settings.stale_scan_seconds,
                 )
                 if reconciled is not None:
-                    status = reconciled.status
-        return JobRecord(status, owner)
+                    persisted = reconciled
+        return JobRecord(persisted.status, owner, report_key=persisted.report_key)
     record = await jobs.store.get(id)
     if record is not None:
         if record.owner != owner:
@@ -472,10 +472,10 @@ async def scan_status(id: UUID4, jobs: Manager, owner: Owner) -> JobStatus:
 @router.delete("/scans/{id}", status_code=204, responses=_RESULT_ERRORS)
 async def delete_scan(id: UUID4, jobs: Manager, owner: Owner) -> Response:
     if jobs.repository is not None:
-        status = await jobs.repository.get(owner, id, for_deletion=True)
-        if status is None:
+        persisted = await jobs.repository.get_record(owner, id, for_deletion=True)
+        if persisted is None:
             raise _scan_missing()
-        if status.state in {JobState.QUEUED, JobState.RUNNING}:
+        if persisted.status.state in {JobState.QUEUED, JobState.RUNNING}:
             raise ApiError(
                 409, "scan_in_progress", "Wait for the scan to finish before deleting it."
             )
@@ -484,8 +484,12 @@ async def delete_scan(id: UUID4, jobs: Manager, owner: Owner) -> Response:
         except ScanStateConflict:
             raise _scan_missing() from None
         assert jobs.artifacts is not None
-        await jobs.artifacts.delete(owner, id)
+        if persisted.report_key and persisted.report_key != object_key(owner, id):
+            await jobs.artifacts.delete_key(owner, id, persisted.report_key)
+        else:
+            await jobs.artifacts.delete(owner, id)
         if jobs.queue is not None:
+            await jobs.artifacts.delete_scan_attempts(owner, id)
             await jobs.artifacts.delete_source(owner, id)
         await jobs.repository.finish_delete(owner, id)
         return Response(status_code=204)
@@ -507,7 +511,8 @@ async def _report_payload(id: UUID4, jobs: JobManager, owner: str, artifact: Art
         raise ApiError(409, "result_not_ready", "The scan is still being processed.", retry=True)
     if jobs.repository is not None and artifact in record.status.available_results:
         assert jobs.artifacts is not None
-        stored = await jobs.artifacts.get(owner, id)
+        assert isinstance(record, JobRecord)
+        stored = await jobs.artifacts.get(owner, id, key=record.report_key)
         payload = await jobs.artifacts.report(owner, stored, artifact) if stored else None
     elif isinstance(record, StoredScan):
         assert jobs.artifacts is not None

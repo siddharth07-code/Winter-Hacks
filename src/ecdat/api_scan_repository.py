@@ -13,7 +13,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from . import __version__
-from .api_artifacts import object_key
+from .api_artifacts import ArtifactStorageError, object_key, validate_report_key
 from .api_models import (
     TERMINAL_STATES,
     ApiSettings,
@@ -41,6 +41,7 @@ class PersistedScanRecord:
     owner: str
     status: JobStatus
     source_key: str | None = None
+    report_key: str | None = None
     archive_sha256: str | None = None
     lease_token: str | None = None
     lease_expires_at: int | None = None
@@ -56,6 +57,7 @@ class PersistedScanRecord:
 class ClaimOutcome:
     kind: Literal["claimed", "busy", "terminal", "missing"]
     record: PersistedScanRecord | None = None
+    previous_lease_token: str | None = None
 
 
 def _key(owner: str, scan_id: UUID) -> dict:
@@ -86,10 +88,17 @@ def _str_attr(item: dict, name: str) -> str | None:
 def _parse_record(owner: str, scan_id: UUID, item: dict) -> PersistedScanRecord:
     if _str_attr(item, "user_id") != owner or _str_attr(item, "scan_id") != str(scan_id):
         raise ScanRepositoryError("Persisted scan ownership mismatch")
+    raw_report_key = _str_attr(item, "report_key")
+    if raw_report_key is not None:
+        try:
+            raw_report_key = validate_report_key(owner, scan_id, raw_report_key)
+        except ArtifactStorageError as exc:
+            raise ScanRepositoryError("Persisted report key mismatch") from exc
     return PersistedScanRecord(
         owner=owner,
         status=JobStatus.model_validate_json(item["status"]["S"]),
         source_key=_str_attr(item, "source_key"),
+        report_key=raw_report_key,
         archive_sha256=_str_attr(item, "archive_sha256"),
         lease_token=_str_attr(item, "lease_token"),
         lease_expires_at=_int_attr(item, "lease_expires_at"),
@@ -461,6 +470,7 @@ class DynamoScanRepository:
                 owner=owner,
                 status=running,
                 source_key=record.source_key,
+                report_key=record.report_key,
                 archive_sha256=record.archive_sha256,
                 lease_token=lease_token,
                 lease_expires_at=lease_expires,
@@ -470,7 +480,8 @@ class DynamoScanRepository:
                 updated_at=now_ts,
             )
         )
-        return ClaimOutcome("claimed", updated)
+        prev_token = record.lease_token if record.status.state == JobState.RUNNING else None
+        return ClaimOutcome("claimed", updated, previous_lease_token=prev_token)
 
     async def renew_lease(
         self,
@@ -552,6 +563,7 @@ class DynamoScanRepository:
         status: JobStatus,
         *,
         lease_token: str | None = None,
+        report_key: str | None = None,
         allow_stale_reconcile: bool = False,
         now: datetime | None = None,
     ) -> bool:
@@ -568,8 +580,13 @@ class DynamoScanRepository:
             ":running": {"S": JobState.RUNNING.value},
         }
         if status.available_results:
+            target_key = (
+                validate_report_key(owner, status.id, report_key)
+                if report_key is not None
+                else object_key(owner, status.id)
+            )
             set_clauses.append("report_key = :report_key")
-            values[":report_key"] = {"S": object_key(owner, status.id)}
+            values[":report_key"] = {"S": target_key}
         if self.settings.dynamodb_retention_days:
             expiration = status.finished_at + timedelta(days=self.settings.dynamodb_retention_days)
             set_clauses.append("expires_at = :expires_at")

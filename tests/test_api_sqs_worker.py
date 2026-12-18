@@ -17,11 +17,17 @@ from fastapi.testclient import TestClient
 from test_api import _BASE_URL, _submit, _zip
 
 from ecdat.api import create_app
-from ecdat.api_artifacts import S3Artifacts, object_key, source_object_key
+from ecdat.api_artifacts import (
+    ArtifactStorageError,
+    S3Artifacts,
+    attempt_object_key,
+    source_object_key,
+    validate_report_key,
+)
 from ecdat.api_engine import JobOutcome, process_archive
 from ecdat.api_models import TERMINAL_STATES, ApiSettings, Artifact, JobState, JobStatus
 from ecdat.api_queue import ScanJobMessage, SqsScanQueue, backoff_seconds
-from ecdat.api_scan_repository import DynamoScanRepository, ScanStateConflict
+from ecdat.api_scan_repository import DynamoScanRepository, ScanRepositoryError, ScanStateConflict
 from ecdat.api_worker import ScanWorker, reconcile_scan
 from ecdat.api_worker import main as worker_main
 from ecdat.cli import build_parser
@@ -31,7 +37,10 @@ class FullMockS3:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
         self.metadata: dict[str, dict[str, str]] = {}
+        self.versions: dict[str, list[dict]] = {}
+        self.delete_markers: dict[str, list[dict]] = {}
         self.failure: str | None = None
+        self.deny_versioning = False
         self.lock = threading.Lock()
 
     def put_object(self, *, Key, Body, ServerSideEncryption, Metadata=None, **kwargs):
@@ -39,10 +48,12 @@ class FullMockS3:
             raise RuntimeError("private s3 write diagnostic")
         assert ServerSideEncryption == "AES256"
         data = Body.read() if hasattr(Body, "read") else bytes(Body)
+        vid = f"v-{uuid4().hex[:8]}"
         with self.lock:
             self.objects[Key] = data
             self.metadata[Key] = dict(Metadata or {})
-        return {"ETag": f'"{hashlib.md5(data).hexdigest()}"'}
+            self.versions.setdefault(Key, []).append({"Key": Key, "VersionId": vid, "Body": data})
+        return {"ETag": f'"{hashlib.md5(data).hexdigest()}"', "VersionId": vid}
 
     def upload_fileobj(self, fileobj, bucket, key, ExtraArgs=None):
         extra = dict(ExtraArgs or {})
@@ -69,17 +80,62 @@ class FullMockS3:
         }
 
     def list_objects_v2(self, *, Prefix, MaxKeys, **kwargs):
-        assert MaxKeys == 1
         with self.lock:
-            keys = [{"Key": key} for key in self.objects if key == Prefix]
-        return {"Contents": keys}
+            keys = [{"Key": key} for key in self.objects if key.startswith(Prefix)]
+        return {"Contents": keys[:MaxKeys], "IsTruncated": len(keys) > MaxKeys}
 
-    def delete_object(self, *, Key, **kwargs):
+    def list_object_versions(self, *, Prefix, MaxKeys=100, **kwargs):
+        if self.deny_versioning:
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "ListObjectVersions")
+        with self.lock:
+            vers = [
+                {"Key": v["Key"], "VersionId": v["VersionId"]}
+                for key, items in self.versions.items()
+                if key.startswith(Prefix)
+                for v in items
+            ]
+            markers = [
+                {"Key": m["Key"], "VersionId": m["VersionId"]}
+                for key, items in self.delete_markers.items()
+                if key.startswith(Prefix)
+                for m in items
+            ]
+        return {
+            "Versions": vers[:MaxKeys],
+            "DeleteMarkers": markers[:MaxKeys],
+            "IsTruncated": False,
+        }
+
+    def delete_object(self, *, Key, VersionId=None, **kwargs):
         if self.failure == "delete":
             raise RuntimeError("private s3 delete diagnostic")
         with self.lock:
+            if VersionId is not None:
+                if self.deny_versioning:
+                    raise ClientError({"Error": {"Code": "AccessDenied"}}, "DeleteObject")
+                self.versions[Key] = [
+                    v for v in self.versions.get(Key, []) if v["VersionId"] != VersionId
+                ]
+                if not self.versions.get(Key):
+                    self.versions.pop(Key, None)
+                self.delete_markers[Key] = [
+                    m for m in self.delete_markers.get(Key, []) if m["VersionId"] != VersionId
+                ]
+                if not self.delete_markers.get(Key):
+                    self.delete_markers.pop(Key, None)
+                if Key in self.versions:
+                    self.objects[Key] = self.versions[Key][-1]["Body"]
+                else:
+                    self.objects.pop(Key, None)
+                    self.metadata.pop(Key, None)
+                return {}
+            if Key in self.objects:
+                self.delete_markers.setdefault(Key, []).append(
+                    {"Key": Key, "VersionId": f"dm-{uuid4().hex[:8]}"}
+                )
             self.objects.pop(Key, None)
             self.metadata.pop(Key, None)
+        return {}
 
 
 class FullMockDynamo:
@@ -508,7 +564,11 @@ def test_async_submission_worker_consumption_and_completion() -> None:
         assert not sqs_client.queues[_PRIMARY_URL]
         assert len(sqs_client.deleted_handles) == 1
         assert staged_key not in s3_client.objects
-        assert object_key("alice", created["id"]) in s3_client.objects
+        assert staged_key not in s3_client.versions
+        persisted = asyncio.run(repository.get_record("alice", created["id"]))
+        assert persisted is not None and persisted.report_key is not None
+        assert "/attempts/" in persisted.report_key
+        assert persisted.report_key in s3_client.objects
 
         status = client.get(f"/api/v1/scans/{scan_id}")
         assert status.status_code == 200
@@ -1063,24 +1123,231 @@ def test_delayed_worker_cannot_overwrite_completed_scan_or_s3_reports() -> None:
         key = ("alice", scan_id)
         db_client.items[key]["lease_expires_at"] = {"N": str(int(time.time()) - 10)}
         assert w2.run_once() == "completed"
-        winner_reports = s3_client.objects[object_key("alice", scan_id)]
+        winner_record = asyncio.run(repository.get_record("alice", scan_id))
+        assert winner_record is not None and winner_record.report_key is not None
+        winner_key = winner_record.report_key
+        winner_reports = s3_client.objects[winner_key]
     finally:
         release.set()
         t1.join(timeout=5)
 
     # Worker 1 must detect lease loss and NOT overwrite S3 reports or DynamoDB status.
-    assert s3_client.objects[object_key("alice", scan_id)] == winner_reports
-    final = asyncio.run(repository.get("alice", scan_id))
-    assert final is not None and final.state == JobState.COMPLETED
+    assert s3_client.objects[winner_key] == winner_reports
+    assert list(s3_client.objects) == [winner_key]
+    final = asyncio.run(repository.get_record("alice", scan_id))
+    assert final is not None and final.status.state == JobState.COMPLETED
+    assert final.report_key == winner_key
 
     # Conditional transitions explicitly reject stale direct complete_scan writes too.
     with pytest.raises(ScanStateConflict):
-        asyncio.run(repository.save("alice", final.model_copy(update={"state": JobState.RUNNING})))
+        asyncio.run(
+            repository.save("alice", final.status.model_copy(update={"state": JobState.RUNNING}))
+        )
     assert not asyncio.run(
         repository.complete_scan(
             "alice",
-            final.model_copy(update={"state": JobState.FAILED}),
+            final.status.model_copy(update={"state": JobState.FAILED}),
             lease_token="stale-token",
         )
     )
+
+
+def test_stale_worker_after_s3_put_cannot_expose_reports_and_cleans_orphan() -> None:
+    cfg, s3_client, db_client, sqs_client, artifacts, repository, queue = _bundle(
+        _settings(sqs_visibility_timeout=1)
+    )
+    app = _make_app(cfg, artifacts, repository, queue)
+    archive = _zip({"app.py": "import hashlib\nhashlib.md5(b'race')\n"})
+    with TestClient(app, base_url=_BASE_URL, headers={"Authorization": "Bearer alice"}) as client:
+        scan_id = _submit(client, archive).json()["id"]
+
+    # Intercept DynamoDB complete_scan for Worker 1 so it pauses right AFTER S3 attempt put.
+    original_complete = repository.complete_scan
+    w1_put_done = threading.Event()
+    w1_resume_commit = threading.Event()
+    call_count = 0
+
+    async def raced_complete(owner, status, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            w1_put_done.set()
+            assert w1_resume_commit.wait(5)
+        return await original_complete(owner, status, **kwargs)
+
+    repository.complete_scan = raced_complete  # type: ignore[method-assign]
+    w1 = ScanWorker(cfg, artifacts=artifacts, repository=repository, queue=queue)
+    w2 = ScanWorker(cfg, artifacts=artifacts, repository=repository, queue=queue)
+
+    t1 = threading.Thread(target=w1.run_once)
+    t1.start()
+    try:
+        assert w1_put_done.wait(5)
+        # Worker 1's lease expires and Worker 2 reclaims and wins via its own immutable attempt key!
+        sqs_client.advance(10)
+        db_client.items["alice", scan_id]["lease_expires_at"] = {"N": str(int(time.time()) - 10)}
+        assert w2.run_once() in {"completed", "reconciled_from_s3"}
+        winner_rec = asyncio.run(repository.get_record("alice", scan_id))
+        assert winner_rec is not None and winner_rec.report_key is not None
+        winner_key = winner_rec.report_key
+    finally:
+        w1_resume_commit.set()
+        t1.join(timeout=5)
+
+    # Worker 1 lost DynamoDB commit, kept winner's object untouched, and cleaned its orphan.
+    assert winner_key in s3_client.objects
+    assert list(s3_client.objects) == [winner_key]
+    with TestClient(app, base_url=_BASE_URL, headers={"Authorization": "Bearer alice"}) as client:
+        assert client.get(f"/api/v1/scans/{scan_id}/findings").status_code == 200
+
+
+def test_interrupted_commit_attempt_key_reconciled_and_periodic_dlq_recovery() -> None:
+    cfg, s3_client, db_client, sqs_client, artifacts, repository, queue = _bundle(
+        _settings(
+            sqs_dlq_reconcile_interval=0.05,
+            sqs_dlq_reconcile_max_messages=5,
+            sqs_wait_seconds=0,
+        )
+    )
+    app = _make_app(cfg, artifacts, repository, queue)
+    archive = _zip({"app.py": "import hashlib\nhashlib.md5(b'dlq-partial')\n"})
+    with TestClient(app, base_url=_BASE_URL, headers={"Authorization": "Bearer alice"}) as client:
+        scan_id = _submit(client, archive).json()["id"]
+
+    # Worker wrote attempt report in S3 then crashed before DDB commit; SQS moved msg to DLQ.
+    dead_token = "dead-attempt-token-1234"
+    claimed = asyncio.run(
+        repository.claim_scan(
+            "alice",
+            scan_id,
+            worker_id="dead-worker",
+            lease_token=dead_token,
+            lease_seconds=1,
+            now=datetime.now(UTC) - timedelta(seconds=60),
+        )
+    ).record
+    assert claimed is not None
+    attempt_key = attempt_object_key("alice", scan_id, dead_token)
+    terminal = claimed.status.model_copy(
+        update={
+            "state": JobState.COMPLETED,
+            "finished_at": datetime.now(UTC),
+            "available_results": (Artifact.FINDINGS,),
+        }
+    )
+    asyncio.run(
+        artifacts.put(
+            "alice",
+            terminal,
+            {Artifact.FINDINGS: b'{"ok":true}'},
+            key=attempt_key,
+        )
+    )
+    # Move primary message directly to DLQ without frontend polling.
+    primary_body = sqs_client.queues[_PRIMARY_URL].pop(0).body
+    sqs_client.send_message(QueueUrl=_DLQ_URL, MessageBody=primary_body)
+
+    # Also add an exhausted abandoned scan in DLQ with no S3 reports.
+    with TestClient(app, base_url=_BASE_URL, headers={"Authorization": "Bearer alice"}) as client:
+        abandoned_id = _submit(client, archive).json()["id"]
+    abandoned_body = sqs_client.queues[_PRIMARY_URL].pop(0).body
+    sqs_client.send_message(QueueUrl=_DLQ_URL, MessageBody=abandoned_body)
+
+    worker = ScanWorker(cfg, artifacts=artifacts, repository=repository, queue=queue)
+    runner = threading.Thread(target=lambda: worker.run(concurrency=1))
+    runner.start()
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if not sqs_client.queues[_DLQ_URL]:
+                break
+            time.sleep(0.02)
+        assert not sqs_client.queues[_DLQ_URL]
+    finally:
+        worker.request_shutdown()
+        runner.join(timeout=5)
+
+    # Partially committed scan recovered with an immutable attempt key; abandoned scan failed.
+    recovered = asyncio.run(repository.get_record("alice", scan_id))
+    assert recovered is not None and recovered.status.state == JobState.COMPLETED
+    assert recovered.report_key is not None and "/attempts/" in recovered.report_key
+    assert recovered.report_key in s3_client.objects
+    abandoned = asyncio.run(repository.get_record("alice", abandoned_id))
+    assert abandoned is not None and abandoned.status.state == JobState.FAILED
+    assert abandoned.status.diagnostics[0].code == "dlq_exhausted"
+    assert source_object_key("alice", scan_id) not in s3_client.versions
+    assert source_object_key("alice", abandoned_id) not in s3_client.versions
+
+
+def test_versioned_source_cleanup_retries_and_delete_scan_cleans_all() -> None:
+    cfg, s3_client, db_client, sqs_client, artifacts, repository, queue = _bundle(
+        _settings(source_cleanup_retry_limit=3)
+    )
+    app = _make_app(cfg, artifacts, repository, queue)
+    archive = _zip({"app.py": "import hashlib\nhashlib.md5(b'priv')\n"})
+
+    with TestClient(app, base_url=_BASE_URL, headers={"Authorization": "Bearer alice"}) as client:
+        scan_id = _submit(client, archive).json()["id"]
+        staged_key = source_object_key("alice", scan_id)
+        # Simulate multiple S3 object versions + a delete marker on staged source.zip.
+        s3_client.put_object(Key=staged_key, Body=archive, ServerSideEncryption="AES256")
+        s3_client.delete_object(Key=staged_key)
+        s3_client.put_object(Key=staged_key, Body=archive, ServerSideEncryption="AES256")
+        assert len(s3_client.versions[staged_key]) == 3
+        assert len(s3_client.delete_markers[staged_key]) == 1
+
+    # Simulate transient S3 delete error on completion -> worker defers cleanup and retries!
+    worker = ScanWorker(cfg, artifacts=artifacts, repository=repository, queue=queue)
+    original_delete = s3_client.delete_object
+    fail_delete = True
+
+    def flaky_delete(*, Key, VersionId=None, **kwargs):
+        if fail_delete and Key == staged_key:
+            raise RuntimeError("transient delete failure")
+        return original_delete(Key=Key, VersionId=VersionId, **kwargs)
+
+    s3_client.delete_object = flaky_delete  # type: ignore[method-assign]
+    assert worker.run_once() == "completed"
+    assert staged_key in s3_client.versions
+
+    fail_delete = False
+    retried, _ = worker.run_recovery_tick()
+    assert retried == 1
+    assert staged_key not in s3_client.objects
+    assert staged_key not in s3_client.versions
+    assert staged_key not in s3_client.delete_markers
+
+    # Simulate an orphan attempt artifact + delete scan API call cleans everything.
+    orphan_attempt = attempt_object_key("alice", scan_id, "orphan-token-12345")
+    s3_client.put_object(Key=orphan_attempt, Body=b"orphan", ServerSideEncryption="AES256")
+    with TestClient(app, base_url=_BASE_URL, headers={"Authorization": "Bearer alice"}) as client:
+        assert client.delete(f"/api/v1/scans/{scan_id}").status_code == 204
+    assert not s3_client.objects
+    assert not db_client.items
+
+
+def test_cross_tenant_report_key_validation_rejected() -> None:
+    cfg, s3_client, db_client, sqs_client, artifacts, repository, queue = _bundle()
+    scan_id = uuid4()
+    bob_key = attempt_object_key("bob", scan_id, "attempt-12345678")
+    with pytest.raises(ArtifactStorageError):
+        validate_report_key("alice", scan_id, bob_key)
+
+    db_client.items["alice", str(scan_id)] = {
+        "user_id": {"S": "alice"},
+        "scan_id": {"S": str(scan_id)},
+        "state": {"S": "completed"},
+        "status": {
+            "S": JobStatus(
+                id=scan_id,
+                state=JobState.COMPLETED,
+                created_at=datetime.now(UTC),
+                finished_at=datetime.now(UTC),
+            ).model_dump_json()
+        },
+        "report_key": {"S": bob_key},
+    }
+    with pytest.raises(ScanRepositoryError):
+        asyncio.run(repository.get_record("alice", scan_id))
+
 

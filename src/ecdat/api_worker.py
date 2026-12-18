@@ -8,6 +8,7 @@ import socket
 import tempfile
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -20,6 +21,9 @@ from .api_artifacts import (
     ArtifactStorageError,
     S3Artifacts,
     SourceIntegrityError,
+    StoredScan,
+    attempt_object_key,
+    object_key,
     source_object_key,
 )
 from .api_engine import JobOutcome, process_archive
@@ -63,6 +67,54 @@ def _diagnostic_status(
     )
 
 
+async def _find_committed_reports(
+    owner: str,
+    scan_id: UUID,
+    lease_token: str | None,
+    artifacts: S3Artifacts,
+) -> tuple[str, StoredScan] | tuple[None, None]:
+    candidates: list[str] = []
+    if lease_token:
+        with suppress(ValueError):
+            candidates.append(attempt_object_key(owner, scan_id, lease_token))
+    candidates.append(object_key(owner, scan_id))
+    for key in candidates:
+        stored = await artifacts.get(owner, scan_id, key=key)
+        if stored is not None and stored.status.state in {JobState.COMPLETED, JobState.PARTIAL}:
+            return key, stored
+    return None, None
+
+
+async def _promote_committed_reports(
+    owner: str,
+    scan_id: UUID,
+    *,
+    found_key: str,
+    stored: StoredScan,
+    target_token: str,
+    lease_token: str | None,
+    allow_stale_reconcile: bool,
+    repository: DynamoScanRepository,
+    artifacts: S3Artifacts,
+    now: datetime | None = None,
+) -> bool:
+    target_key = attempt_object_key(owner, scan_id, target_token)
+    if target_key != found_key:
+        await artifacts.copy_key(owner, scan_id, found_key, target_key)
+    committed = await repository.complete_scan(
+        owner,
+        stored.status,
+        lease_token=lease_token,
+        report_key=target_key,
+        allow_stale_reconcile=allow_stale_reconcile,
+        now=now,
+    )
+    if not committed and target_key != found_key:
+        with suppress(ArtifactStorageError):
+            await artifacts.delete_key(owner, scan_id, target_key)
+    return committed
+
+
 async def reconcile_scan(
     owner: str,
     scan_id: UUID,
@@ -82,10 +134,21 @@ async def reconcile_scan(
     if record.status.state == JobState.RUNNING:
         if record.lease_expires_at is not None and record.lease_expires_at > now_ts:
             return record
-        stored = await artifacts.get(owner, scan_id)
-        if stored is not None and stored.status.state in {JobState.COMPLETED, JobState.PARTIAL}:
-            committed = await repository.complete_scan(
-                owner, stored.status, allow_stale_reconcile=True, now=now
+        found_key, stored = await _find_committed_reports(
+            owner, scan_id, record.lease_token, artifacts
+        )
+        if stored is not None and found_key is not None:
+            committed = await _promote_committed_reports(
+                owner,
+                scan_id,
+                found_key=found_key,
+                stored=stored,
+                target_token=str(uuid4()),
+                lease_token=None,
+                allow_stale_reconcile=True,
+                repository=repository,
+                artifacts=artifacts,
+                now=now,
             )
             if committed:
                 with suppress(ArtifactStorageError):
@@ -100,10 +163,21 @@ async def reconcile_scan(
     if age < stale_scan_seconds:
         return record
 
-    stored = await artifacts.get(owner, scan_id)
-    if stored is not None and stored.status.state in {JobState.COMPLETED, JobState.PARTIAL}:
-        committed = await repository.complete_scan(
-            owner, stored.status, allow_stale_reconcile=True, now=now
+    found_key, stored = await _find_committed_reports(
+        owner, scan_id, record.lease_token, artifacts
+    )
+    if stored is not None and found_key is not None:
+        committed = await _promote_committed_reports(
+            owner,
+            scan_id,
+            found_key=found_key,
+            stored=stored,
+            target_token=str(uuid4()),
+            lease_token=None,
+            allow_stale_reconcile=True,
+            repository=repository,
+            artifacts=artifacts,
+            now=now,
         )
         if committed:
             with suppress(ArtifactStorageError):
@@ -225,6 +299,58 @@ class ScanWorker:
         self._stop = threading.Event()
         self._active_lock = threading.Lock()
         self._active: dict[str, tuple[str, UUID, str]] = {}
+        self._cleanup_lock = threading.Lock()
+        self._pending_cleanup: deque[tuple[str, UUID, int]] = deque(maxlen=256)
+
+    def _schedule_source_cleanup(self, owner: str, scan_id: UUID, *, attempt: int = 1) -> None:
+        if attempt > self.settings.source_cleanup_retry_limit:
+            return
+        with self._cleanup_lock:
+            if any(item[0] == owner and item[1] == scan_id for item in self._pending_cleanup):
+                return
+            self._pending_cleanup.append((owner, scan_id, attempt))
+
+    async def _cleanup_source(self, owner: str, scan_id: UUID, *, attempt: int = 0) -> bool:
+        try:
+            await self.artifacts.delete_source(owner, scan_id)
+            return True
+        except ArtifactStorageError:
+            logger.warning("Deferred source cleanup for scan %s (attempt %d)", scan_id, attempt + 1)
+            self._schedule_source_cleanup(owner, scan_id, attempt=attempt + 1)
+            return False
+
+    def run_recovery_tick(self) -> tuple[int, int]:
+        retried = 0
+        with self._cleanup_lock:
+            pending = list(self._pending_cleanup)
+            self._pending_cleanup.clear()
+        for owner, scan_id, attempt in pending:
+            if self._stop.is_set():
+                self._schedule_source_cleanup(owner, scan_id, attempt=attempt)
+                break
+            retried += 1
+            anyio.run(self._cleanup_source_sync_wrapper, owner, scan_id, attempt)
+
+        dlq_processed = 0
+        if self.settings.sqs_dlq_url and not self._stop.is_set():
+            dlq_processed = self.reconcile_dlq_once(
+                wait_seconds=0,
+                max_messages=self.settings.sqs_dlq_reconcile_max_messages,
+            )
+        return retried, dlq_processed
+
+    async def _cleanup_source_sync_wrapper(self, owner: str, scan_id: UUID, attempt: int) -> None:
+        await self._cleanup_source(owner, scan_id, attempt=attempt)
+
+    def _recovery_loop(self) -> None:
+        interval = float(self.settings.sqs_dlq_reconcile_interval)
+        while not self._stop.wait(timeout=interval):
+            if self._stop.is_set():
+                return
+            try:
+                self.run_recovery_tick()
+            except Exception:
+                logger.warning("Background recovery tick failed in worker %s", self.worker_id)
 
     def request_shutdown(self) -> None:
         self._stop.set()
@@ -278,6 +404,12 @@ class ScanWorker:
         try:
             executor = ThreadPoolExecutor(max_workers=threads, thread_name_prefix="qyphra-worker")
             futures = [executor.submit(self._worker_loop) for _ in range(threads)]
+            recovery_thread = threading.Thread(
+                target=self._recovery_loop,
+                name=f"qyphra-recovery-{self.worker_id}",
+                daemon=True,
+            )
+            recovery_thread.start()
             while not self._stop.is_set():
                 if all(future.done() for future in futures):
                     break
@@ -289,24 +421,36 @@ class ScanWorker:
                     future.result(timeout=remaining)
             if any(not future.done() for future in futures):
                 self._release_active_leases()
+            recovery_thread.join(timeout=2.0)
             executor.shutdown(wait=False, cancel_futures=True)
         finally:
             if is_main:
                 for sig, prev in installed.items():
                     signal.signal(sig, prev)
 
-    def reconcile_dlq_once(self, *, wait_seconds: int = 0) -> int:
+    def reconcile_dlq_once(
+        self, *, wait_seconds: int = 0, max_messages: int | None = None
+    ) -> int:
         if not self.settings.sqs_dlq_url:
             raise ValueError("DLQ reconciliation requires SQS_SCAN_DLQ_URL")
-        processed = 0
-        messages = self.queue.receive(
-            wait_seconds=wait_seconds,
-            max_messages=10,
-            queue_url=self.settings.sqs_dlq_url,
+        limit = (
+            self.settings.sqs_dlq_reconcile_max_messages
+            if max_messages is None
+            else max(1, max_messages)
         )
-        for msg in messages:
-            anyio.run(self._reconcile_dlq_message, msg)
-            processed += 1
+        processed = 0
+        while processed < limit:
+            batch_size = min(10, limit - processed)
+            messages = self.queue.receive(
+                wait_seconds=wait_seconds if processed == 0 else 0,
+                max_messages=batch_size,
+                queue_url=self.settings.sqs_dlq_url,
+            )
+            if not messages:
+                break
+            for msg in messages:
+                anyio.run(self._reconcile_dlq_message, msg)
+                processed += 1
         return processed
 
     async def _reconcile_dlq_message(self, received: ReceivedMessage) -> None:
@@ -322,14 +466,30 @@ class ScanWorker:
 
         record = await self.repository.get_record(job.user_id, job.scan_id)
         if record is not None and record.status.state not in TERMINAL_STATES:
-            failed = _diagnostic_status(
-                record.status,
-                "dlq_exhausted",
-                "Scan processing exceeded retry limits and moved to the dead-letter queue.",
+            found_key, stored = await _find_committed_reports(
+                job.user_id, job.scan_id, record.lease_token, self.artifacts
             )
-            await self.repository.fail_scan(job.user_id, failed)
-            with suppress(ArtifactStorageError):
-                await self.artifacts.delete_source(job.user_id, job.scan_id)
+            if stored is not None and found_key is not None:
+                await _promote_committed_reports(
+                    job.user_id,
+                    job.scan_id,
+                    found_key=found_key,
+                    stored=stored,
+                    target_token=str(uuid4()),
+                    lease_token=None,
+                    allow_stale_reconcile=True,
+                    repository=self.repository,
+                    artifacts=self.artifacts,
+                )
+            else:
+                failed = _diagnostic_status(
+                    record.status,
+                    "dlq_exhausted",
+                    "Scan processing exceeded retry limits and moved to the dead-letter queue.",
+                )
+                await self.repository.fail_scan(job.user_id, failed)
+        if record is None or record.status.state in TERMINAL_STATES or record is not None:
+            await self._cleanup_source(job.user_id, job.scan_id)
         self.queue.delete(received.receipt_handle, queue_url=self.settings.sqs_dlq_url)
 
     async def process_message(self, received: ReceivedMessage) -> str:
@@ -431,17 +591,23 @@ class ScanWorker:
         heartbeat.start()
 
         try:
-            existing = await self.artifacts.get(msg.user_id, msg.scan_id)
-            if existing is not None and existing.status.state in {
-                JobState.COMPLETED,
-                JobState.PARTIAL,
-            }:
-                committed = await self.repository.complete_scan(
-                    msg.user_id, existing.status, lease_token=lease_token
+            found_key, existing = await _find_committed_reports(
+                msg.user_id, msg.scan_id, claim.previous_lease_token, self.artifacts
+            )
+            if existing is not None and found_key is not None:
+                committed = await _promote_committed_reports(
+                    msg.user_id,
+                    msg.scan_id,
+                    found_key=found_key,
+                    stored=existing,
+                    target_token=lease_token,
+                    lease_token=lease_token,
+                    allow_stale_reconcile=False,
+                    repository=self.repository,
+                    artifacts=self.artifacts,
                 )
                 if committed:
-                    with suppress(ArtifactStorageError):
-                        await self.artifacts.delete_source(msg.user_id, msg.scan_id)
+                    await self._cleanup_source(msg.user_id, msg.scan_id)
                 heartbeat.stop()
                 self.queue.delete(received.receipt_handle)
                 return "reconciled_from_s3"
@@ -487,6 +653,7 @@ class ScanWorker:
                 }
             )
 
+            attempt_key: str | None = None
             if outcome.reports:
                 still_valid = await self.repository.renew_lease(
                     msg.user_id,
@@ -496,18 +663,21 @@ class ScanWorker:
                 )
                 if not still_valid or heartbeat.lease_lost.is_set():
                     return "lease_lost"
-                await self.artifacts.put(msg.user_id, terminal, outcome.reports)
+                attempt_key = attempt_object_key(msg.user_id, msg.scan_id, lease_token)
+                await self.artifacts.put(msg.user_id, terminal, outcome.reports, key=attempt_key)
 
             committed = await self.repository.complete_scan(
-                msg.user_id, terminal, lease_token=lease_token
+                msg.user_id, terminal, lease_token=lease_token, report_key=attempt_key
             )
             if not committed:
+                if attempt_key is not None:
+                    with suppress(ArtifactStorageError):
+                        await self.artifacts.delete_key(msg.user_id, msg.scan_id, attempt_key)
                 heartbeat.stop()
                 self.queue.delete(received.receipt_handle)
                 return "conflict_ignored"
 
-            with suppress(ArtifactStorageError):
-                await self.artifacts.delete_source(msg.user_id, msg.scan_id)
+            await self._cleanup_source(msg.user_id, msg.scan_id)
             heartbeat.stop()
             self.queue.delete(received.receipt_handle)
             return state.value
@@ -520,8 +690,7 @@ class ScanWorker:
             )
             with suppress(ScanRepositoryError):
                 await self.repository.complete_scan(msg.user_id, failed, lease_token=lease_token)
-            with suppress(ArtifactStorageError):
-                await self.artifacts.delete_source(msg.user_id, msg.scan_id)
+            await self._cleanup_source(msg.user_id, msg.scan_id)
             self.queue.delete(received.receipt_handle)
             return "failed_integrity"
         except Exception:
@@ -543,6 +712,7 @@ class ScanWorker:
                         msg.user_id, exhausted, lease_token=lease_token
                     ):
                         await self.repository.fail_scan(msg.user_id, exhausted)
+                    await self._cleanup_source(msg.user_id, msg.scan_id)
                 with suppress(QueueError):
                     self.queue.change_visibility(received.receipt_handle, 0)
                 return "exhausted_to_dlq"
