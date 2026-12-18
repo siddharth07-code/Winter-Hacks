@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Providers } from "@/components/providers";
-import { SiteHeader } from "@/components/navigation";
+import { MarketingFooter, SiteHeader } from "@/components/navigation";
 import "@fontsource-variable/space-grotesk";
 import "@fontsource/ibm-plex-mono/400.css";
 import "./globals.css";
@@ -19,7 +19,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <Providers>
           <SiteHeader />
           <main id="main" tabIndex={-1}>{children}</main>
-          <footer className="site-footer"><div className="shell footer-inner"><span>Qyphra</span><span>Discover. Assess. Evolve.</span></div></footer>
+          <MarketingFooter />
         </Providers>
       </body>
     </html>

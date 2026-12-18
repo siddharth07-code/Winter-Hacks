@@ -4,6 +4,26 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
 
+export function MarketingFooter() {
+  const pathname = usePathname();
+  if (pathname !== "/" && pathname !== "/about") return null;
+
+  return (
+    <footer className="site-footer">
+      <div className="shell footer-inner">
+        <Link href="/" className="footer-brand" aria-label="Qyphra home">Qyphra<span>.</span></Link>
+        <nav aria-label="Footer navigation" className="footer-nav">
+          <Link href="/about">About</Link>
+          <Link href="/workspace">Workspace</Link>
+          <a href="https://github.com/siddharth07-code/Winter-Hacks">GitHub</a>
+          <a href="https://csrc.nist.gov/projects/post-quantum-cryptography">NIST PQC</a>
+        </nav>
+        <p className="footer-colophon">© {new Date().getUTCFullYear()} Qyphra <span>Built on AWS</span></p>
+      </div>
+    </footer>
+  );
+}
+
 export function SiteHeader() {
   const pathname = usePathname();
   const landing = pathname === "/";
@@ -22,6 +42,9 @@ export function SiteHeader() {
           Qyphra{!landing && <span>.</span>}
         </Link>
         <nav aria-label="Main navigation">
+          <Link href="/about" aria-current={pathname === "/about" ? "page" : undefined}>
+            About
+          </Link>
           <Link href="/workspace" aria-current={pathname.startsWith("/workspace") ? "page" : undefined}>
             Workspace <ArrowUpRight size={16} aria-hidden="true" />
           </Link>

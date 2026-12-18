@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Database, LogOut, PanelLeftClose, PanelLeftOpen, ScanLine } from "lucide-react";
+import { Compass, Database, LogOut, PanelLeftClose, PanelLeftOpen, ScanLine } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { announceSignIn, restoreSession, signOut, useAuth } from "@/lib/auth-client";
 import { gatewayHref } from "@/lib/auth-routes";
@@ -63,6 +63,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         <Link href="/workspace/new" aria-label="New scan" title={collapsed ? "New scan" : undefined}
           aria-current={path === "/workspace/new" ? "page" : undefined}>
           <ScanLine size={16} aria-hidden="true" /><span>New scan</span>
+        </Link>
+        <Link href="/about" aria-label="About Qyphra" title={collapsed ? "About Qyphra" : undefined}>
+          <Compass size={16} aria-hidden="true" /><span>About</span>
         </Link>
         {auth.status === "signed-in" && <button className="icon-button" type="button" aria-label="Sign out" title="Sign out" onClick={leave}>
           <LogOut size={16} aria-hidden="true" />
