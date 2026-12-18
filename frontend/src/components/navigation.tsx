@@ -59,9 +59,6 @@ export function SiteHeader() {
           Qyphra{!landing && <span>.</span>}
         </Link>
         <nav aria-label="Main navigation">
-          <Link href="/about" aria-current={pathname === "/about" ? "page" : undefined}>
-            About
-          </Link>
           <Link href="/workspace" aria-current={pathname.startsWith("/workspace") ? "page" : undefined}>
             Workspace <ArrowUpRight size={16} aria-hidden="true" />
           </Link>
