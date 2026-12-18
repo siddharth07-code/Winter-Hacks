@@ -90,8 +90,17 @@ def algorithm_family(name: str) -> str:
 def _reported_operation(finding: CryptoFinding) -> Operation:
     if finding.primitive == Primitive.PROTOCOL:
         return Operation.CONFIGURATION
-    if finding.operation == "hash" and re.match(r"(?:[\w.]+\.)?createHmac\s*\(", finding.evidence):
-        return Operation.AUTHENTICATION
+    if finding.operation == "hash" and finding.language in {"javascript", "typescript"}:
+        method = finding.metadata.get("source_operation")
+        if method == "createHash":
+            return Operation.HASHING
+        if method == "createHmac":
+            return Operation.AUTHENTICATION
+        # Old local reports lacked the scanner's structured method. A direct callee
+        # prefix is sufficient here, including when the arguments were truncated.
+        if match := re.match(r"^(?:[\w$]+\s*\.\s*)*(createHash|createHmac)\s*\(", finding.evidence):
+            return _OPERATIONS[match[1]]
+        return Operation.UNKNOWN
     if finding.operation in _OPERATIONS:
         return _OPERATIONS[finding.operation]
     if finding.primitive == Primitive.HASH and finding.operation == "construct":

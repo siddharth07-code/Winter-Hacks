@@ -69,7 +69,11 @@ def _rfc(number: int, title: str, date: str, **metadata) -> Source:
         base + ".txt",
         "txt",
         f"RFC {number}",
-        {4055: HISTORICAL_REUSE, 5280: HISTORICAL_TRUST_REUSE}.get(number, IETF_REUSE),
+        {
+            4055: HISTORICAL_REUSE,
+            4772: "https://www.rfc-editor.org/rfc/rfc4772.html#page-28",
+            5280: HISTORICAL_TRUST_REUSE,
+        }.get(number, IETF_REUSE),
         errata_url=f"https://www.rfc-editor.org/errata/rfc{number}",
         **metadata,
     )
@@ -159,6 +163,19 @@ SOURCES = {
             "Certificate Revocation List (CRL) Profile",
             "2005-06",
             updated_by=("rfc-5756",),
+        ),
+        _rfc(
+            4772,
+            "Security Implications of Using the Data Encryption Standard (DES)",
+            "2006-12",
+            publication_type="Informational",
+        ),
+        _rfc(
+            6151,
+            "Updated Security Considerations for the MD5 Message-Digest and "
+            "the HMAC-MD5 Algorithms",
+            "2011-03",
+            publication_type="Informational",
         ),
         _rfc(
             8446,

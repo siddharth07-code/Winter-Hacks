@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 REDACTED_SOURCE_EVIDENCE = "Source excerpt omitted by the local API."
+STRUCTURAL_SOURCE_EVIDENCE = "structural-v1"
 
 
 class RiskLevel(StrEnum):

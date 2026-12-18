@@ -113,15 +113,16 @@ can supply the excerpt when the top chunk lacks the applicable clause.
 - TLS evidence covers explicit SSL/TLS protocol-version guidance for TLS
   1.0–1.3. The configured value and setting accompany the result. Negotiation
   remains unknown. DTLS passages do not qualify for a TLS finding.
-- Weak-hash evidence covers unkeyed SHA-1 and MD5 findings. The SHA-1
-  excerpt includes the collision-resistance caveat. Digest purpose may
-  require source review.
-- RSA evidence covers explicit source key sizes and certificate subject-key
-  sizes. It distinguishes signature, key-establishment, and general strength
-  guidance. A key-size observation leaves subsequent use unknown unless the
-  scan establishes an operation. Issuer key sizes remain outside this lookup.
-  The API findings export omits certificate key sizes and source snippets, so
-  some sizes available in CLI scan reports remain unknown in that export.
+- Weak-hash evidence covers unkeyed SHA-1 and MD5 and HMAC-MD5. The
+  SHA-1 passage keeps the NIST collision-resistance caveat. RFC 6151
+  separates unkeyed MD5 (§2) from HMAC-MD5 in new protocol designs (§2.3).
+  Keyed SHA-1 remains a manual check without a qualifying citation.
+- Single DES uses RFC 4772 §9 for algorithm weakness and compatibility
+  context. DES and triple DES remain separate.
+- RSA evidence distinguishes signature, key-establishment and general
+  strength guidance. Unknown or redacted modulus lengths can still receive
+  applicable reference material while the reviewer verifies the size and use.
+  Issuer key sizes remain outside this lookup.
 
 The qualifier checks the top 50 ranked citations against a narrow set of
 publication and passage rules. Supported findings without a qualifying
@@ -131,6 +132,15 @@ return `unsupported`. These statuses describe the available evidence. Review
 the full cited guidance and its scope before making a policy determination.
 Wrapped PDF text, the ranking cutoff, and uncached publications can limit
 coverage.
+
+To add the two Informational RFCs to a pre-existing corpus, run
+`qyphra corpus ingest rfc-6151 rfc-4772` and `qyphra corpus index`.
+The refreshed local index has 13 publications and 2,405 chunks. In a
+seven-finding CLI comparison, six local and public results matched exactly.
+Redacted RSA retained its scoped citations and moved to manual modulus-length
+verification. The first qualified citation ranked first in BM25 for unkeyed
+MD5, HMAC-MD5, unkeyed SHA-1, DES encryption and obsolete TLS in this fixture.
+Keyed SHA-1 had no qualifying citation.
 
 ### Scanner-finding evaluation
 
@@ -181,10 +191,13 @@ check, and facts that remain unknown. The command preserves finding order.
   and 1.3, support requirements and preferences prompt checks of the
   effective configuration and peer interoperability. Negotiated versions
   remain unknown.
-- SHA-1 and MD5 guidance considers the observed operation. An unkeyed hash
-  call leaves the digest's security purpose unknown. A SHA-1 citation can
-  support the collision-resistance caveat while still requiring human review.
-  Keyed hashing is outside the Phase 7C qualifier's scope.
+- Unkeyed SHA-1 and MD5 findings prompt review of the digest's purpose.
+  HMAC-MD5 prompts review of the authentication protocol and legacy
+  compatibility. The scanner's algorithm severity and the guidance outcome
+  are separate.
+- Single DES encryption can warrant a replacement recommendation. Generic
+  cipher construction and decryption prompt a check of the actual use and
+  data compatibility before changes.
 - RSA guidance distinguishes explicit sizes from unresolved sizes and size
   data unavailable in redacted exports. The FIPS 186-5 minimum can support a
   conditional change when signing use is established. A generic generation
@@ -244,3 +257,25 @@ An offline signing fixture also verifies that redacting the only copy of a
 literal size withdraws the recommendation without echoing the value. When
 the same explicit size survives in structured metadata, guidance remains
 identical.
+
+### Workspace verification and UI notes
+
+The Findings workspace requests guidance when a finding's **Standards
+guidance** disclosure is opened. The API passes the stored public finding
+to the same engine as `qyphra corpus guidance` and returns that finding's
+row. Use a saved API findings response when reproducing the workspace
+result with the CLI. A private local scan may retain additional source
+context.
+
+The browser regression matches the full guidance rows for obsolete TLS
+minimum, maximum, and explicit protocol settings and for a redacted RSA
+modulus size. It also checks the visible citations, review reasons, unknown
+negotiated protocol, retry after a connection failure, and empty findings.
+A separate run points the real API at an unavailable corpus. Findings stay
+visible and the guidance disclosure offers a retry.
+
+For the UI pass, guidance currently expands inside the finding's source
+column. Long excerpts can make that row tall, especially on mobile, and
+citations require opening a second disclosure to see the excerpt and hash.
+The reason label uses the engine's reason code with spaces. These are
+presentation observations for the separate UI pass.

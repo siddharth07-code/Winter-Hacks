@@ -233,7 +233,8 @@ def scan_javascript(source: str, relative_file: str, suffix: str) -> list[Crypto
         algorithm = string_literal(args[0]) if args else None
         if algorithm and normalize_algorithm(algorithm) not in _NEW_ASSETS:
             library = "node:crypto" if "crypto" in source else "webcrypto"
-            detected = Detection(library, algorithm, operation)
+            metadata = {"source_operation": function} if operation == "hash" else {}
+            detected = Detection(library, algorithm, operation, metadata)
             if finding := _syntax_finding(node, relative_file, language, detected):
                 findings.append(finding)
     return findings

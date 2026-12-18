@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from .assessment_context import AssessmentContext
 from .assessment_models import EvidenceRole, Operation
 from .finding_evidence import evidence_for_findings, finding_context
-from .models import REDACTED_SOURCE_EVIDENCE, CryptoFinding
+from .models import REDACTED_SOURCE_EVIDENCE, STRUCTURAL_SOURCE_EVIDENCE, CryptoFinding
 from .retrieval import RetrievalIndex
 from .retrieval_chunks import Chunk
 
@@ -68,7 +68,10 @@ def _observed(finding: CryptoFinding, context: AssessmentContext) -> tuple[dict,
         size_status = "unresolved"
         if config.key_size_bits is not None:
             size_status = "explicit"
-        elif finding.evidence == REDACTED_SOURCE_EVIDENCE:
+        elif (
+            finding.evidence == REDACTED_SOURCE_EVIDENCE
+            or finding.metadata.get("evidence_format") == STRUCTURAL_SOURCE_EVIDENCE
+        ):
             size_status = "redacted_or_unavailable"
         observed.update(
             key_size_bits=config.key_size_bits,
@@ -84,10 +87,16 @@ def _observed(finding: CryptoFinding, context: AssessmentContext) -> tuple[dict,
             unknown.append("Issuer key size and certificate-chain trust.")
         return observed, unknown
     if context.algorithm in {"SHA-1", "MD5"}:
+        if context.operation == Operation.AUTHENTICATION:
+            return observed, ["Protocol requirements and whether the use is new or legacy."]
         unknown = ["How the digest is used and whether collision resistance is required."]
         if context.operation == Operation.UNKNOWN:
             unknown.append("Whether the operation uses an unkeyed digest or keyed authentication.")
         return observed, unknown
+    if context.algorithm == "DES":
+        return observed, [
+            "Whether the cipher protects new data or reads legacy data, and what limits migration."
+        ]
     return observed, ["Runtime context and applicable deployment requirements."]
 
 
@@ -121,6 +130,29 @@ def _annotate(hit: dict, observed: dict) -> dict:
                     "statement": "If implemented, prefer TLS 1.3 over earlier versions.",
                 }
             )
+    elif algorithm == "MD5" and source == "rfc-6151":
+        if observed["operation"] == Operation.AUTHENTICATION:
+            supports.append(
+                {
+                    "level": "advisory",
+                    "statement": "The RFC advises against HMAC-MD5 in new protocol designs.",
+                }
+            )
+        else:
+            supports.append(
+                {
+                    "level": "unacceptable_when_collision_resistance_required",
+                    "statement": "MD5 is unacceptable for uses that require collision resistance.",
+                }
+            )
+    elif algorithm == "DES" and source == "rfc-4772":
+        supports.append(
+            {
+                "level": "advisory",
+                "statement": "Single DES offers little protection against determined attackers. "
+                "The RFC identifies AES as stronger and limits its case for DES to compatibility.",
+            }
+        )
     elif algorithm == "SHA-1" and source == "sp-800-131a-r2":
         if "is acceptable" in text and "do not require collision resistance" in text:
             supports.append(
@@ -231,20 +263,25 @@ def _rsa_decision(observed: dict, current: list[dict]) -> _Decision:
 
 
 def _decide(row: dict, observed: dict, evidence: list[dict], conflicts: list[dict]) -> _Decision:
+    if observed["algorithm"] == "RSA" and observed.get("key_size_bits") is None:
+        action = (
+            "Check an authorized local scan or key inventory for RSA modulus length in bits."
+            if observed["key_size_status"] == "redacted_or_unavailable"
+            else "Check configuration or key metadata for the RSA modulus length in bits."
+        )
+        return _review("rsa_size_unknown", action)
     if row["status"] != "matched":
-        if observed["algorithm"] == "RSA" and observed.get("key_size_bits") is None:
-            action = (
-                "Check an authorized local scan or key inventory for RSA modulus length in bits."
-                if observed["key_size_status"] == "redacted_or_unavailable"
-                else "Check configuration or key metadata for the RSA modulus length in bits."
-            )
-            return _review("rsa_size_unknown", action)
         if observed["algorithm"] in {"SHA-1", "MD5"}:
             if observed["operation"] == Operation.UNKNOWN:
                 return _review(
                     "hash_operation_unknown",
                     "Check an authorized local scan to distinguish unkeyed hashing from keyed "
                     "authentication before applying digest guidance.",
+                )
+            if observed["operation"] == Operation.AUTHENTICATION:
+                return _review(
+                    row["status"],
+                    "Identify the authentication protocol and check guidance for its keyed hash.",
                 )
             return _review(
                 row["status"],
@@ -273,6 +310,25 @@ def _decide(row: dict, observed: dict, evidence: list[dict], conflicts: list[dic
         return _tls_decision(observed, current)
     if observed["algorithm"] == "RSA":
         return _rsa_decision(observed, current)
+    if observed["algorithm"] == "DES":
+        if observed["operation"] == Operation.ENCRYPTION:
+            return _Decision(
+                "recommendation",
+                "deprecated_des_encryption",
+                "Replace single DES for new encryption with an approved modern cipher such as AES. "
+                "Choose a mode for the application. Test compatibility and legacy data handling.",
+            )
+        return _review(
+            "des_use_case_unknown",
+            "Trace the DES cipher to confirm whether it encrypts new data or reads legacy data. "
+            "Review dependencies and compatibility before changing the cipher.",
+        )
+    if observed["operation"] == Operation.AUTHENTICATION:
+        return _review(
+            "hash_authentication_context_unknown",
+            "Check whether this authentication code is part of a new protocol or a legacy "
+            "compatibility path before changing the MAC.",
+        )
     return _review(
         "hash_use_case_unknown",
         "Trace the digest's consumers and check whether the use requires collision resistance "

@@ -15,7 +15,7 @@ from ecdat.corpus import ingest
 from ecdat.corpus_fetch import CorpusError
 from ecdat.finding_evidence import evidence_for_findings, load_findings
 from ecdat.finding_guidance import guidance_for_findings
-from ecdat.models import Primitive, ScanReport
+from ecdat.models import REDACTED_SOURCE_EVIDENCE, Primitive, ScanReport
 from ecdat.retrieval import (
     RetrievalIndex,
     _document_counts,
@@ -136,7 +136,8 @@ def test_cli_evidence_defaults_to_bm25_and_preserves_rfc_provenance(
 def test_lookup_preserves_rank_and_chooses_passage_with_sha1_caveat() -> None:
     shallow = _chunk(
         "sp-800-131a-r2",
-        "SHA-1 hash functions digital signature generation non-digital signature applications.",
+        "SHA-1 hash functions: non-digital signature applications require collision resistance. "
+        "SHA-1 hash functions: non-digital signature applications require collision resistance.",
         page=25,
     )
     qualified = _chunk(
@@ -194,7 +195,11 @@ def test_rsa_separates_key_size_context_and_does_not_infer_issuer_parameters() -
         signature.source_id,
         strength.source_id,
     }
-    assert dynamic["status"] == "no_qualifying_evidence" and dynamic["key_size_bits"] is None
+    assert dynamic["status"] == "matched" and dynamic["key_size_bits"] is None
+    assert {hit["source_id"] for hit in dynamic["results"]} == {
+        signature.source_id,
+        strength.source_id,
+    }
     assert subject["role"] == "certificate_subject_key"
     assert [hit["source_id"] for hit in subject["results"]] == [strength.source_id]
     assert other["status"] == "unsupported"
@@ -430,23 +435,27 @@ def test_guidance_compares_local_scan_and_saved_api_findings(tmp_path: Path) -> 
         before, after = local["hashes.js", line], public["hashes.js", line]
         assert before["finding_id"] == after["finding_id"]
         assert before["observation"]["operation"] == operation
-        assert after["observation"]["operation"] == "unknown"
-        assert after["status"] == "manual_review" and after["reason"] == "hash_operation_unknown"
-        assert after["evidence_status"] == "no_qualifying_evidence" and not after["evidence"]
-        assert "keyed authentication" in after["action"]
+        assert before == after and after["status"] == "manual_review"
+        if operation == "authentication":
+            assert after["evidence_status"] == "no_qualifying_evidence" and not after["evidence"]
+            assert "keyed hash" in after["action"]
+        else:
+            assert after["reason"] == "hash_use_case_unknown"
+            assert after["evidence"][0]["page_start"] == 25
 
     explicit, dynamic = local["demo.py", 13], local["demo.py", 14]
     assert explicit["observation"]["key_size_bits"] == 1024 and explicit["evidence"]
     assert explicit["reason"] == "rsa_usage_or_profile_unknown"
     assert dynamic["observation"]["key_size_status"] == "unresolved"
-    assert dynamic["reason"] == "rsa_size_unknown" and not dynamic["evidence"]
+    assert dynamic["reason"] == "rsa_size_unknown" and dynamic["evidence"]
     for line in (13, 14):
         redacted = public["demo.py", line]
         assert local["demo.py", line]["finding_id"] == redacted["finding_id"]
         assert redacted["observation"]["key_size_bits"] is None
         assert redacted["observation"]["key_size_status"] == "redacted_or_unavailable"
         assert redacted["status"] == "manual_review" and redacted["reason"] == "rsa_size_unknown"
-        assert not redacted["evidence"] and "modulus length in bits" in redacted["action"]
+        assert redacted["evidence"] == dynamic["evidence"]
+        assert "modulus length in bits" in redacted["action"]
         assert "Whether the original source specified a literal size." in redacted["unknowns"]
 
 
@@ -475,3 +484,74 @@ def test_rsa_recommendation_requires_size_after_export() -> None:
     assert redacted["status"] == "manual_review" and redacted["reason"] == "rsa_size_unknown"
     assert redacted["observation"]["declared_key_usage"] == "signing"
     assert "1537" not in json.dumps(redacted)
+
+
+def test_weak_cipher_and_digest_guidance_requires_applicable_evidence() -> None:
+    md5 = _chunk(
+        "rfc-6151",
+        "MD5 is no longer acceptable where collision resistance is required.",
+        section="2",
+    )
+    mac = _chunk(
+        "rfc-6151",
+        "For a new protocol design, a ciphersuite with HMAC-MD5 should not be included.",
+        section="2.3",
+    )
+    des = _chunk(
+        "rfc-4772",
+        "Algorithms such as AES are available. "
+        "Continue using DES only for compulsory backward compatibility.",
+        section="9",
+    )
+    index = _index(*(replace(c, status="final", superseded_by=None) for c in (md5, mac, des)))
+    js = """\
+const crypto = require('crypto');
+crypto.createHash('md5');
+crypto.createHmac('md5', secret);
+crypto.createCipheriv('des', secret, iv);
+"""
+    findings = scan_source(js, "src/crypto.js", ".js")
+    findings += scan_source(
+        """package fixture
+import "crypto/des"
+func setup(key []byte) { des.NewCipher(key) }
+""",
+        "testdata/fixture.go",
+        ".go",
+    )
+    report = guidance_for_findings(index, findings)
+    assert report == guidance_for_findings(
+        index, _public_scan(ScanReport(".", findings, 2, 0, [])).findings
+    )
+    digest, auth, encrypt, construct = report["findings"]
+    assert [(row["reason"], row["evidence"][0]["section_id"]) for row in report["findings"]] == [
+        ("hash_use_case_unknown", "2"),
+        ("hash_authentication_context_unknown", "2.3"),
+        ("deprecated_des_encryption", "9"),
+        ("des_use_case_unknown", "9"),
+    ]
+    assert digest["status"] == auth["status"] == construct["status"] == "manual_review"
+    assert encrypt["status"] == "recommendation" and "AES" in encrypt["action"]
+    stale = guidance_for_findings(_index(des), findings[2:3])["findings"][0]
+    assert stale["status"] == "manual_review" and stale["reason"] == "superseded_evidence"
+
+
+def test_unresolved_legacy_source_and_unrecognized_metadata_fail_closed() -> None:
+    finding = scan_source(HASH_OPERATIONS, "demo.js", ".js")[0]
+    unresolved = replace(
+        finding,
+        evidence="undecidable_call('source-credential-canary')",
+        metadata={
+            "evidence_format": "structural-v1",
+            "source_operation": "invalid-operation-canary",
+            "key_usage": "credential-canary",
+            "key_size_bits": "secret-canary",
+            "subject_public_key_size_bits": 1537,
+            "arbitrary": {"source": "secret-canary"},
+        },
+    )
+    (public,) = _public_scan(ScanReport(".", [unresolved], 1, 0, [])).findings
+    assert public.evidence == REDACTED_SOURCE_EVIDENCE and not public.metadata
+    unrelated = _chunk("rfc-9325", "TLS protocol versions.", section="3.1.1")
+    (row,) = guidance_for_findings(_index(unrelated), [public])["findings"]
+    assert row["reason"] == "hash_operation_unknown" and not row["evidence"]
