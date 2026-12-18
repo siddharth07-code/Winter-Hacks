@@ -4,23 +4,35 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { signInFixture } from "./auth-fixture";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
-function zip(mode: "complete" | "partial" | "non-crypto" | "guidance" = "complete"): Buffer {
+test.beforeEach(async ({ page }, info) => {
+  if (!info.title.startsWith("opens the read-only sample")) await signInFixture(page);
+});
+
+function zip(mode: "complete" | "partial" | "non-crypto" | "guidance" | "weak-crypto" = "complete"): Buffer {
   return execFileSync("uv", ["run", "--locked", "python", "-c", `
 import io, sys, zipfile
 stream = io.BytesIO()
 with zipfile.ZipFile(stream, "w") as archive:
     archive.writestr("unrelated.tsx", "export const App = () => <div />;")
     if sys.argv[1] == "guidance":
-        archive.writestr("guidance.py", """import ssl
+        archive.writestr("tests/guidance.py", """import ssl
 from cryptography.hazmat.primitives.asymmetric import rsa
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 context.minimum_version = ssl.TLSVersion.TLSv1
 context.maximum_version = ssl.TLSVersion.TLSv1_1
 ssl.SSLContext(ssl.PROTOCOL_TLSv1)
 rsa.generate_private_key(public_exponent=65537, key_size=1537)
+""")
+    elif sys.argv[1] == "weak-crypto":
+        archive.writestr("src/cipher.js", """const crypto = require('crypto');
+crypto.createCipheriv('des', key, iv);
+""")
+        archive.writestr("tests/digest.js", """const crypto = require('crypto');
+crypto.createHash('md5').update('fixture_secret_canary');
 """)
     elif sys.argv[1] != "non-crypto":
         archive.writestr("core.py", "import hashlib\\nhashlib.md5(b'fixture')\\nhashlib.sha256(b'fixture')\\n")
@@ -118,7 +130,7 @@ test("opens the read-only sample from the landing page and can start a real scan
   const tagline = page.locator('[data-slide="core"]').getByText("Discover. Assess. Evolve.", { exact: true });
   const promise = page.getByText("The quantum era awaits.", { exact: true });
   const startLink = page.getByRole("link", { name: "Start a scan" });
-  const sampleLink = page.getByRole("link", { name: "Try a sample audit" });
+  const sampleLink = page.getByRole("link", { name: "Explore sample" });
   await expect(tagline).toBeVisible();
   await expect(promise).toBeInViewport();
   await expect(startLink).toBeInViewport();
@@ -175,7 +187,10 @@ test("opens the read-only sample from the landing page and can start a real scan
 
   await page.unroute(blockedApi);
   await page.getByRole("link", { name: "Start a real scan" }).click();
-  await expect(page).toHaveURL(/\/workspace\/new$/);
+  await expect(page).toHaveURL(/\/login\?next=%2Fworkspace%2Fnew$/);
+  await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
+  await signInFixture(page);
+  await page.reload();
   await submit(page, zip());
   await expect(page.getByRole("status").getByText(/^completed$/i)).toBeVisible();
 });
@@ -207,6 +222,8 @@ test("findings guidance matches the CLI using the cached corpus", async ({ page,
   const panel = isMobile ? mobilePane : desktopPane;
   if (!isMobile) {
     await expect(panel).toContainText("Select a finding");
+    await expect(panel).toHaveCSS("position", "sticky");
+    await expect(panel).toHaveCSS("overflow-y", "auto");
     expect(await list.evaluate((element) => element.getBoundingClientRect().right))
       .toBeLessThan(await panel.evaluate((element) => element.getBoundingClientRect().left));
   }
@@ -214,6 +231,7 @@ test("findings guidance matches the CLI using the cached corpus", async ({ page,
   for (const item of cli.findings) {
     const row = list.locator(`[data-finding-id="${item.finding_id}"]`);
     const trigger = row.getByRole("button");
+    await expect(row.getByText("Test / fixture")).toBeVisible();
     const rowHeight = await row.evaluate((element) => element.getBoundingClientRect().height);
     const close = mobilePane.getByRole("button", { name: "Close guidance" });
     const response = page.waitForResponse((reply) => isGuidance(reply.url()) && reply.ok());
@@ -276,7 +294,12 @@ test("findings guidance matches the CLI using the cached corpus", async ({ page,
       await expect(guidance).toContainText("Manual review");
       await expect(guidance.getByText("RSA size is unknown", { exact: true })).toBeVisible();
       await expect(guidance).toContainText("modulus length in bits");
-      await expect(guidance.getByRole("link")).toHaveCount(0);
+      await expect(guidance.getByText("5 p. 25 · View excerpt", { exact: true })).toBeVisible();
+      await panel.getByText("Source evidence", { exact: true }).click();
+      const source = panel.getByText("key_generation(RSA, [redacted])", { exact: true });
+      await expect(source).toBeVisible();
+      await expect(source.locator(".source-operation")).toHaveText("key_generation");
+      expect(await source.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     }
     await expect(panel).not.toContainText("1537");
     if (isMobile) {
@@ -310,6 +333,38 @@ test("missing standards corpus leaves findings available", async ({ page, isMobi
   await expect(panel.getByRole("button", { name: "Retry guidance" })).toBeEnabled();
   if (isMobile) await panel.getByRole("button", { name: "Close guidance" }).click();
   await expect(list).toBeVisible();
+  await assertViewport(page);
+});
+
+test("weak-crypto findings distinguish scanner severity from guidance", async ({ page, isMobile }) => {
+  const corpus = resolve(root, process.env.QYPHRA_API_CORPUS_DIRECTORY ?? ".qyphra-corpus");
+  const manifest = resolve(corpus, "manifest.json");
+  test.skip(!existsSync(resolve(corpus, "retrieval-v1.npz")) || !existsSync(manifest) ||
+    !JSON.parse(readFileSync(manifest, "utf8")).documents["rfc-4772"],
+  "Requires the updated local corpus");
+  if (isMobile) await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/workspace/new");
+  await submit(page, zip("weak-crypto"));
+  await expect(page.getByRole("status").getByText(/^completed$/i)).toBeVisible();
+  await page.getByRole("navigation", { name: "Scan reports" }).getByRole("link", { name: "Findings" }).click();
+  const list = page.getByRole("list", { name: "Findings" });
+  const des = list.getByRole("button", { name: /DES encrypt/ });
+  const md5 = list.getByRole("button", { name: /MD5 hash/ });
+  const panel = isMobile ? page.getByRole("dialog", { name: "Standards guidance" }) :
+    page.getByRole("complementary", { name: "Finding details" });
+  await expect(des.getByText("Test / fixture")).toHaveCount(0);
+  await expect(md5.getByText("Test / fixture")).toBeVisible();
+  await des.click();
+  await expect(panel.getByRole("heading", { name: /Replace single DES for new encryption/ })).toBeVisible();
+  await expect(panel.getByText("RFC 4772 §9 · View excerpt", { exact: true })).toBeVisible();
+  if (isMobile) await page.keyboard.press("Escape");
+  await md5.click();
+  await expect(panel.getByText("Manual review", { exact: true })).toBeVisible();
+  await expect(panel).toContainText(/Scanner severity\s+critical/i);
+  await expect(panel.getByText("RFC 6151 §2 · View excerpt", { exact: true })).toBeVisible();
+  await panel.getByText("Source evidence", { exact: true }).click();
+  await expect(panel.getByText("hashing(MD5, [redacted])", { exact: true })).toBeVisible();
+  await expect(panel).not.toContainText("fixture_secret_canary");
   await assertViewport(page);
 });
 

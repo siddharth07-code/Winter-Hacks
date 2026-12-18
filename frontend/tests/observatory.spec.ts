@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import type { Graph } from "../src/lib/api";
 import { assessmentContexts, projectGraph, type GraphEdge, type GraphNode } from "../src/components/observatory/graph-data";
+import { signInFixture } from "./auth-fixture";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -25,6 +26,7 @@ sys.stdout.buffer.write(stream.getvalue())
 }
 
 async function upload(page: Page, size = 0, drop = false, capture?: string) {
+  await signInFixture(page);
   await page.goto("/workspace/new");
   await expect(page.getByText(/up to .* per ZIP/i)).toBeVisible();
   if (capture && process.env.QYPHRA_ATLAS_RECORD === "1") await page.screenshot({ path: capture });
