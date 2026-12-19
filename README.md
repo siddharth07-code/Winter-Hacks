@@ -452,7 +452,49 @@ npm run build
 npm run test:smoke
 ```
 
-Latest backend verification: `191 passed` in `pytest` (including `29` CLI tests in `tests/test_cli.py`) and `ruff check .` passed. Test suites cover scanner discovery, ingestion limits, assessment policy, graph resolution, CBOM export, corpus ingestion/retrieval, CLI single-pass/compatibility/error handling, Cognito auth verification, S3 artifact bundles, DynamoDB conditional transitions, SQS worker leases/DLQ reconciliation, and Playwright browser flows (`auth`, `gateway`, `landing`, `observatory`, `orbital-cta`, `scan-history`, `scan-lifecycle`, `workspace`).
+Latest verification on `main`: `212 passed` in `pytest` (all AWS integration tests use mocked clients; live EC2/AWS behavior requires separate environment verification), `ruff check . benchmarks/` passed, `git diff --check` clean, and frontend `lint`, `typecheck`, and `build` passed.
+
+Test suites cover scanner discovery (including multi-language receiver resolution and cipher-mode normalization), ingestion limits, assessment policy, graph resolution, CBOM export, corpus ingestion/retrieval, CLI single-pass/compatibility/error handling, Cognito auth verification, S3 artifact bundles, DynamoDB conditional transitions, SQS worker leases/DLQ reconciliation, and Playwright browser flows (`auth`, `gateway`, `landing`, `observatory`, `orbital-cta`, `scan-history`, `scan-lifecycle`, `workspace`).
+
+---
+
+## Benchmarks
+
+Reproducible detection and CLI performance benchmarks live under [benchmarks/](benchmarks/README.md):
+
+```bash
+uv run python benchmarks/run_detection.py --output benchmarks/results/detection-results-10d.json
+uv run python benchmarks/run_performance.py --output benchmarks/results/performance-results-10d.json
+```
+
+### Detection accuracy (`benchmark_version: 1.0.0`)
+
+Measured on an independent, manually labelled 8-file synthetic corpus (`70` expected positives, `16` benign lookalikes/negatives, `4` dynamic ambiguous calls, `5` out-of-scope unsupported patterns) covering Python, JavaScript, TypeScript, Java, Go, TLS configs, and two public-only X.509 certificates. Match key: exact multiset `(file, line, algorithm)`.
+
+| Run | TP | FP | FN | Precision | Recall | F1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline (`detection-results.json`) | 63 | 1 | 7 | 0.9844 | 0.9000 | 0.9403 |
+| Post-10D (`detection-results-10d.json`) | 70 | 0 | 0 | 1.0000 | 1.0000 | 1.0000 |
+
+`0` ambiguous dynamic calls were guessed and `0` unsupported patterns (`blake2b`, `ed25519`) were reported in either run. Achieving `1.0000` on this known 8-file synthetic corpus does not establish equivalent accuracy on arbitrary real-world repositories; see [benchmarks/README.md](benchmarks/README.md) for methodology, per-category breakdowns, and original failure details.
+
+### CLI performance and memory (`performance-results-10d.json`)
+
+Hardware & software: Apple M4 (10 cores, `16 GiB` RAM), `macOS-27.0-arm64-arm-64bit-Mach-O`, Python `3.13.14`. `1` warm-up + `5` runs (`100`/`1,000` files) or `3` runs (`5,000` files and `48.02 MiB` archive). Peak RSS measured per subprocess via `/usr/bin/time -l`; `p95` uses linear interpolation.
+
+| Workload | Source files | Size | `scan --all` median / p95 | `scan --all` peak RSS | Throughput | 4 standalone median | Max standalone RSS | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `synth_100_dir` | 100 | 12.6 KiB | 0.3709s / 0.3770s | 149.22 MiB | 269.6 files/s | 0.4999s | 54.62 MiB | 1.35x |
+| `synth_100_zip` | 100 | 19.8 KiB zip | 0.3884s / 0.3917s | 149.42 MiB | 257.5 files/s | 0.5649s | 54.62 MiB | 1.45x |
+| `synth_1000_dir` | 1,000 | 125.5 KiB | 0.7521s / 0.7550s | 192.23 MiB | 1,329.7 files/s | 1.0321s | 97.20 MiB | 1.37x |
+| `synth_1000_zip` | 1,000 | 197.8 KiB zip | 0.8648s / 0.8705s | 192.22 MiB | 1,156.3 files/s | 1.5528s | 97.41 MiB | 1.80x |
+| `synth_5000_dir` | 5,000 | 629.4 KiB | 2.8121s / 3.0173s | 466.94 MiB | 1,778.0 files/s | 3.7725s | 278.11 MiB | 1.34x |
+| `synth_5000_zip` | 5,000 | 994.2 KiB zip | 3.2802s / 3.2891s | 467.69 MiB | 1,524.3 files/s | 6.0608s | 278.97 MiB | 1.85x |
+| `archive_48mib_near_limit` | 100 (+12 blobs) | 48.02 MiB zip | 0.4370s / 0.4462s | 150.02 MiB | 228.8 files/s | 0.7554s | 53.62 MiB | 1.73x |
+
+- A `52 MiB` archive was rejected by default CLI `IngestionLimits` (`Archive exceeds 52428800 compressed bytes`).
+- `scan --all` defers importing `numpy` and `ecdat.retrieval` when no local corpus manifest/index exists. On `tests/fixtures`, skipping guidance used `50.28 MiB` peak RSS (`0.13s`), while running with `.qyphra-corpus` present used `144.78 MiB` peak RSS (`0.41s`); those runs execute different corpus paths and are not a direct speedup comparison.
+- Synthetic benchmark files are small and shallowly connected; real monorepos with dense imports, large files, or more than `12,000` findings will incur higher RSS/graph cost or hit `GraphLimits`.
 
 ---
 
@@ -460,11 +502,13 @@ Latest backend verification: `191 passed` in `pytest` (including `29` CLI tests 
 
 ### Security posture
 
-- **Static analysis only.** Repositories are never executed. ZIP ingestion rejects traversal paths, symlinks, encrypted members, multi-disk archives, and excessive metadata/compression ratios (`100 MiB` API upload cap, `512 MiB` expanded, `16 MiB` per file, `20,000` extracted files, `50,000` archive members, `200:1` ratio above `256 KiB`).
+- **Static analysis only.** Repositories are never executed. ZIP ingestion enables strict member checks, central-directory validation, duplicate-path rejection, symlink/encryption rejection, and compression-ratio limits by default in both CLI (`50 MiB` compressed, `100 MiB` expanded, `5 MiB` per file, `10,000` files, `50,000` members, `200:1` ratio above `256 KiB`) and API (`100 MiB` upload cap, `512 MiB` expanded, `16 MiB` per file, `20,000` files, `50,000` members, `200:1` ratio).
 - **Tenant isolation.** Ownership is derived solely from verified Cognito `sub` claims. Another user's scan ID returns the same `404 scan_not_found` as an unknown ID.
-- **Redacted API output.** Findings expose `structural-v1` excerpts (e.g., `hashing(MD5, [redacted])`) rather than raw source code, comments, or key material.
+- **Redacted API output.** Findings expose `structural-v1` excerpts (e.g., `hashing(MD5, [redacted])`) rather than raw source code, comments, or key material. Non-allowlisted `library` identifiers are normalized across Python, Java, Go, and JS/TS.
+- **DLQ and cleanup safety.** DLQ reconciliation preserves staged archives while a non-expired `RUNNING` lease is active and leaves unowned orphaned staging to S3 lifecycle policies.
 - **Origin and host validation.** FastAPI enforces explicit `QYPHRA_API_ALLOWED_HOSTS` and `QYPHRA_API_CORS_ORIGINS` allowlists (no wildcards, CIDRs, or non-loopback `http://` origins).
 - **Private storage and credentials.** EC2 relies on IAM instance profile credentials. S3 objects are private with SSE-S3 encryption; the API never issues S3 URLs.
+- **Dependency audits.** `npm audit --omit=dev` in `frontend/` reported `0` vulnerabilities (`info/low/moderate/high/critical: 0`). Isolated `pip-audit` checked all 47 locked Python package-version pairs against the PyPI advisory database and reported `0` known vulnerabilities (Phase 10B).
 
 ### Known limitations
 
@@ -484,6 +528,7 @@ Latest backend verification: `191 passed` in `pytest` (including `29` CLI tests 
 - [docs/corpus.md](docs/corpus.md): Authoritative publication registry, checksums, and ingestion commands
 - [docs/retrieval.md](docs/retrieval.md): Chunking, BM25/LSA indexing, RRF ranking, and benchmark results
 - [docs/frontend.md](docs/frontend.md): Next.js workspace setup, Cognito session flow, and Playwright tests
+- [benchmarks/README.md](benchmarks/README.md): detection-accuracy corpus, performance methodology, and saved benchmark results
 
 ---
 
