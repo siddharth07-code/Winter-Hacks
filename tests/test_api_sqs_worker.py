@@ -16,6 +16,7 @@ from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 from test_api import _BASE_URL, _submit, _zip
 
+from ecdat import api_worker
 from ecdat.api import create_app
 from ecdat.api_artifacts import (
     ArtifactStorageError,
@@ -1351,3 +1352,62 @@ def test_cross_tenant_report_key_validation_rejected() -> None:
         asyncio.run(repository.get_record("alice", scan_id))
 
 
+@pytest.mark.parametrize("claim_timing", ["before_read", "during_lookup", "during_promotion"])
+def test_dlq_preserves_source_and_delivery_when_an_active_worker_owns_scan(
+    monkeypatch: pytest.MonkeyPatch, claim_timing: str
+) -> None:
+    cfg, s3, _, sqs, artifacts, repository, queue = _bundle()
+    app = _make_app(cfg, artifacts, repository, queue)
+    with TestClient(app, base_url=_BASE_URL, headers={"Authorization": "Bearer alice"}) as client:
+        scan_id = _submit(client, _zip({"app.py": "pass"})).json()["id"]
+
+    body = sqs.queues[_PRIMARY_URL].pop(0).body
+    sqs.send_message(QueueUrl=_DLQ_URL, MessageBody=body)
+
+    async def claim() -> None:
+        acquired = await repository.claim_scan(
+            "alice",
+            scan_id,
+            worker_id="active-worker",
+            lease_token="active-token",
+            lease_seconds=120,
+        )
+        assert acquired.kind == "claimed"
+
+    if claim_timing == "before_read":
+        asyncio.run(claim())
+    elif claim_timing == "during_lookup":
+        original_lookup = api_worker._find_committed_reports
+
+        async def raced_lookup(*args):
+            result = await original_lookup(*args)
+            await claim()
+            return result
+
+        monkeypatch.setattr(api_worker, "_find_committed_reports", raced_lookup)
+    else:
+        record = asyncio.run(repository.get_record("alice", scan_id))
+        assert record is not None
+        terminal = record.status.model_copy(
+            update={
+                "state": JobState.COMPLETED,
+                "finished_at": datetime.now(UTC),
+                "available_results": (Artifact.FINDINGS,),
+            }
+        )
+        asyncio.run(artifacts.put("alice", terminal, {Artifact.FINDINGS: b"{}"}))
+        original_copy = artifacts.copy_key
+
+        async def raced_copy(*args):
+            await original_copy(*args)
+            await claim()
+
+        monkeypatch.setattr(artifacts, "copy_key", raced_copy)
+
+    worker = ScanWorker(cfg, artifacts=artifacts, repository=repository, queue=queue)
+    assert worker.reconcile_dlq_once() == 1
+    latest = asyncio.run(repository.get_record("alice", scan_id))
+    assert latest is not None and latest.status.state == JobState.RUNNING
+    assert latest.lease_token == "active-token"
+    assert source_object_key("alice", scan_id) in s3.versions
+    assert len(sqs.queues[_DLQ_URL]) == 1

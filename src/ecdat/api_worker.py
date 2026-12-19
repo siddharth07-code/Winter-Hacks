@@ -163,9 +163,7 @@ async def reconcile_scan(
     if age < stale_scan_seconds:
         return record
 
-    found_key, stored = await _find_committed_reports(
-        owner, scan_id, record.lease_token, artifacts
-    )
+    found_key, stored = await _find_committed_reports(owner, scan_id, record.lease_token, artifacts)
     if stored is not None and found_key is not None:
         committed = await _promote_committed_reports(
             owner,
@@ -428,9 +426,7 @@ class ScanWorker:
                 for sig, prev in installed.items():
                     signal.signal(sig, prev)
 
-    def reconcile_dlq_once(
-        self, *, wait_seconds: int = 0, max_messages: int | None = None
-    ) -> int:
+    def reconcile_dlq_once(self, *, wait_seconds: int = 0, max_messages: int | None = None) -> int:
         if not self.settings.sqs_dlq_url:
             raise ValueError("DLQ reconciliation requires SQS_SCAN_DLQ_URL")
         limit = (
@@ -465,12 +461,22 @@ class ScanWorker:
             return
 
         record = await self.repository.get_record(job.user_id, job.scan_id)
-        if record is not None and record.status.state not in TERMINAL_STATES:
+        if record is None:
+            # No scan owns this delivery. Leave orphaned staging to its lifecycle policy.
+            self.queue.delete(received.receipt_handle, queue_url=self.settings.sqs_dlq_url)
+            return
+        if record.status.state not in TERMINAL_STATES:
+            if (
+                record.status.state == JobState.RUNNING
+                and record.lease_expires_at is not None
+                and record.lease_expires_at > int(datetime.now(UTC).timestamp())
+            ):
+                return
             found_key, stored = await _find_committed_reports(
                 job.user_id, job.scan_id, record.lease_token, self.artifacts
             )
             if stored is not None and found_key is not None:
-                await _promote_committed_reports(
+                finalized = await _promote_committed_reports(
                     job.user_id,
                     job.scan_id,
                     found_key=found_key,
@@ -487,10 +493,14 @@ class ScanWorker:
                     "dlq_exhausted",
                     "Scan processing exceeded retry limits and moved to the dead-letter queue.",
                 )
-                await self.repository.fail_scan(job.user_id, failed)
-        if record is None or record.status.state in TERMINAL_STATES or record is not None:
-            await self._cleanup_source(job.user_id, job.scan_id)
-        self.queue.delete(received.receipt_handle, queue_url=self.settings.sqs_dlq_url)
+                finalized = await self.repository.complete_scan(
+                    job.user_id, failed, allow_stale_reconcile=True
+                )
+            if not finalized:
+                # A concurrent claimant can win after the initial read.
+                return
+        if await self._cleanup_source(job.user_id, job.scan_id):
+            self.queue.delete(received.receipt_handle, queue_url=self.settings.sqs_dlq_url)
 
     async def process_message(self, received: ReceivedMessage) -> str:
         try:

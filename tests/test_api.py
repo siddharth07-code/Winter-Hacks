@@ -6,6 +6,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -23,8 +24,9 @@ from ecdat.api_models import ApiSettings, Artifact
 from ecdat.corpus import ingest
 from ecdat.finding_evidence import load_findings
 from ecdat.finding_guidance import guidance_for_findings
+from ecdat.public_evidence import public_finding
 from ecdat.retrieval import build_index, open_index
-from ecdat.scanner import scan_path
+from ecdat.scanner import scan_path, scan_source
 
 _SCANS = "/api/v1/scans"
 _BASE_URL = "http://127.0.0.1:8000"
@@ -805,3 +807,63 @@ def test_worker_exception_is_sanitized_and_worker_recovers() -> None:
         assert "secret-exception-canary" not in str(failed)
         assert not list(client.app.state.jobs.directory.iterdir())
         assert _poll(client, _submit(client, zip_data).headers["location"])["state"] == "completed"
+
+
+def test_unexpected_api_error_logs_only_safe_structured_fields(caplog):
+    def fail(token):
+        raise RuntimeError(f"{token} contains a sensitive provider message")
+
+    app = application(verify_token=fail)
+    with TestClient(app, base_url=_BASE_URL) as client:
+        response = client.post(
+            _SCANS + "?source=private-query",
+            headers={
+                "Authorization": "Bearer private-token",
+                "Origin": "http://localhost:6001",
+            },
+            content=b"private-body",
+        )
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    assert response.headers["access-control-allow-origin"] == "http://localhost:6001"
+    assert response.headers["cache-control"] == "no-store"
+    (entry,) = [record for record in caplog.records if hasattr(record, "event")]
+    assert (entry.event, entry.http_method, entry.api_route, entry.status_code) == (
+        "api.unexpected_error",
+        "POST",
+        _SCANS,
+        500,
+    )
+    assert entry.exc_info is None
+    for value in ("private-token", "private-query", "private-body", "sensitive provider"):
+        assert value not in repr(entry.__dict__) and value not in response.text
+
+
+@pytest.mark.parametrize(
+    ("suffix", "source", "library"),
+    [
+        (".py", "import hashlib\nhashlib.md5(b'value')", "hashlib"),
+        (
+            ".py",
+            "from cryptography.hazmat.primitives.asymmetric import x25519\n"
+            "x25519.X25519PrivateKey.generate()",
+            "cryptography.hazmat.primitives.asymmetric.x25519.X25519PrivateKey",
+        ),
+        (".js", "const c = require('node:crypto'); c.createHash('md5');", "node:crypto"),
+        (".ts", "import * as t from 'node:tls'; t.connect({minVersion:'TLSv1'});", "node:tls"),
+        (
+            ".java",
+            'class Demo { void digest() { java.security.MessageDigest.getInstance("MD5"); } }',
+            "java.security.MessageDigest",
+        ),
+        (".go", 'package demo\nimport m "crypto/md5"\nfunc digest(){m.New()}', "crypto/md5"),
+    ],
+)
+def test_public_library_allowlist_preserves_detector_names_and_blocks_unknown_values(
+    suffix, source, library
+):
+    findings = scan_source(source, f"sample{suffix}", suffix)
+    finding = next(item for item in findings if item.library == library)
+    assert public_finding(finding).library == library
+    unrecognized = replace(finding, library=f"{library}.privateCanary")
+    assert "privateCanary" not in public_finding(unrecognized).library

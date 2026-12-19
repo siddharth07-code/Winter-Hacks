@@ -84,3 +84,48 @@ def test_temporary_extraction_is_cleaned_up(tmp_path: Path) -> None:
         assert extracted_root.exists()
 
     assert not extracted_root.exists()
+
+
+@pytest.mark.parametrize(
+    ("paths", "reason"),
+    [
+        ({"node_modules/CON.py": ""}, "unsafe member name"),
+        ({"node_modules/CONIN$.py": ""}, "unsafe member name"),
+        ({"folder/stream:alias.py": ""}, "unsafe member name"),
+        ({"nested/./file.py": ""}, "unsafe member name"),
+        ({"file.py": "", "FILE.py": ""}, "duplicate paths"),
+        ({"folder": "", "folder/app.py": ""}, "used as a directory"),
+    ],
+)
+def test_cli_shared_ingestion_checks_all_member_names(tmp_path, paths, reason):
+    archive = tmp_path / "invalid.zip"
+    _write_zip(archive, paths)
+    with pytest.raises(RepositoryIngestionError, match=reason):
+        scan_path(archive)
+
+
+def test_cli_shared_ingestion_rejects_bomb_inside_ignored_directory(tmp_path):
+    archive = tmp_path / "ratio.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
+        output.writestr("node_modules/ignored.txt", "X" * (1024 * 1024))
+    with pytest.raises(RepositoryIngestionError, match="compression-ratio"):
+        scan_path(archive)
+
+
+def test_cli_shared_ingestion_bounds_directory_members(tmp_path):
+    archive = tmp_path / "members.zip"
+    _write_zip(archive, {"node_modules/first/": "", "node_modules/second/": ""})
+    with pytest.raises(RepositoryIngestionError, match="ZIP metadata"):
+        with prepare_repository(archive, limits=IngestionLimits(max_members=1)):
+            pass
+
+
+def test_cli_shared_ingestion_rejects_symlink_inside_ignored_directory(tmp_path):
+    archive = tmp_path / "symlink-ignored.zip"
+    member = zipfile.ZipInfo("node_modules/link.py")
+    member.create_system = 3
+    member.external_attr = (stat.S_IFLNK | 0o777) << 16
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr(member, "untrusted-target")
+    with pytest.raises(RepositoryIngestionError, match="symlinks are not allowed"):
+        scan_path(archive)

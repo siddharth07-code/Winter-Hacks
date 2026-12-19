@@ -5,7 +5,11 @@ from dataclasses import replace
 from .assessment_context import _reported_operation
 from .assessment_models import Operation
 from .discovery import curve_metadata
+from .go_discovery import _GO_APIS
+from .java_discovery import _JAVA_TYPES
+from .javascript_discovery import _NODE_MODULES
 from .models import REDACTED_SOURCE_EVIDENCE, STRUCTURAL_SOURCE_EVIDENCE, CryptoFinding, Primitive
+from .python_discovery import _EC, _PYCRYPTO_ECC, _XDH_KEYS
 from .rules import profile_for
 
 _CERTIFICATE_FIELDS = {
@@ -36,7 +40,25 @@ _KEY_USAGES = {
     "encryption",
     "decryption",
 }
-_PYTHON_LIBRARIES = {"Crypto", "Cryptodome", "cryptography", "hashlib", "hmac", "ssl", "rsa"}
+_LIBRARIES = {
+    "python": {
+        "Crypto",
+        "Cryptodome",
+        "cryptography",
+        "hashlib",
+        "hmac",
+        "ssl",
+        "rsa",
+        _EC,
+        *_PYCRYPTO_ECC,
+        *_XDH_KEYS,
+    },
+    "java": {f"{package}.{name}" for name, package in _JAVA_TYPES.items()},
+    "go": {*_GO_APIS, "crypto/ecdh", "crypto/tls"},
+    "javascript": {*_NODE_MODULES.values(), "webcrypto"},
+    "typescript": {*_NODE_MODULES.values(), "webcrypto"},
+    "x509": {"x509"},
+}
 
 
 def public_finding(finding: CryptoFinding) -> CryptoFinding:
@@ -72,6 +94,8 @@ def public_finding(finding: CryptoFinding) -> CryptoFinding:
             "createHmac" if operation == Operation.AUTHENTICATION else "createHash"
         )
     library = finding.library
-    if finding.language == "python" and library.split(".", 1)[0] not in _PYTHON_LIBRARIES:
-        library = "unresolved Python library"
+    if library not in _LIBRARIES.get(finding.language, ()):
+        library = (
+            "unresolved Python library" if finding.language == "python" else "unresolved library"
+        )
     return replace(finding, evidence=evidence, metadata=metadata, library=library)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import logging
 import re
 import tempfile
 from collections.abc import AsyncIterator
@@ -97,6 +98,50 @@ class LocalCors(CORSMiddleware):
         return response
 
 
+class UnexpectedApiErrors:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def track_response(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, track_response)
+        except Exception:
+            route = getattr(scope.get("route"), "path", None)
+            method = scope["method"]
+            logging.getLogger(__name__).error(
+                "Unexpected API error",
+                extra={
+                    "event": "api.unexpected_error",
+                    "http_method": method
+                    if method in {"GET", "POST", "DELETE", "OPTIONS"}
+                    else "OTHER",
+                    "api_route": route
+                    if any(item.path == route for item in router.routes)
+                    else None,
+                    "status_code": 500,
+                    "response_started": started,
+                },
+            )
+            if started:
+                # End a partial response without propagating sensitive exception details.
+                raise RuntimeError("Unexpected API failure after response start") from None
+            await _error(ApiError(500, "internal_error", "The request could not be processed."))(
+                scope, receive, send
+            )
+
+
 class LocalRequests:
     def __init__(
         self,
@@ -138,9 +183,9 @@ class LocalRequests:
         if len(origins) > 1 or (
             origin is not None and origin != self_origin and origin not in self.origins
         ):
-            await _error(
-                ApiError(403, "origin_denied", "This origin cannot access the API.")
-            )(scope, receive, send)
+            await _error(ApiError(403, "origin_denied", "This origin cannot access the API."))(
+                scope, receive, send
+            )
             return
 
         async def send_private(message: Message) -> None:
@@ -365,9 +410,7 @@ async def create_scan(
     if len(raw_idempotency) > 1:
         raise ApiError(400, "invalid_request", "Provide at most one Idempotency-Key header.")
     idempotency_key = raw_idempotency[0].strip() if raw_idempotency else None
-    if idempotency_key is not None and not re.fullmatch(
-        r"[A-Za-z0-9_.:-]{1,128}", idempotency_key
-    ):
+    if idempotency_key is not None and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", idempotency_key):
         raise ApiError(400, "invalid_request", "The Idempotency-Key header is invalid.")
 
     if not jobs.reserve():
@@ -681,6 +724,7 @@ def create_app(
         docs_url=None,
         redoc_url=None,
     )
+    application.add_middleware(UnexpectedApiErrors)
     application.add_middleware(
         LocalCors,
         allow_origins=list(config.cors_origins),
@@ -748,10 +792,6 @@ def create_app(
         if exc.headers and (allow := exc.headers.get("Allow")):
             result.headers["Allow"] = allow
         return result
-
-    @application.exception_handler(Exception)
-    async def unexpected_error(_: Request, exc: Exception) -> JSONResponse:
-        return _error(ApiError(500, "internal_error", "The request could not be processed."))
 
     application.include_router(router)
     application.state.verify_token = (

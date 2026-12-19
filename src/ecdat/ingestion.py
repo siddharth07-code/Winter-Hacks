@@ -4,8 +4,10 @@ import re
 import stat
 import struct
 import tempfile
+import unicodedata
 import zipfile
 import zlib
+from bisect import bisect_left
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -47,9 +49,9 @@ class IngestionLimits:
     max_file_size: int = 5 * 1024 * 1024
     max_total_size: int = 100 * 1024 * 1024
     max_archive_size: int = 50 * 1024 * 1024
-    max_members: int | None = None
-    strict_member_names: bool = False
-    max_compression_ratio: int | None = None
+    max_members: int | None = 50_000
+    strict_member_names: bool = True
+    max_compression_ratio: int | None = 200
 
 
 _CENTRAL_ENTRY = struct.Struct("<4s24xHHH12x")
@@ -68,7 +70,9 @@ def is_ignored_path(path: PurePosixPath | Path) -> bool:
     return any(part in IGNORED_DIRECTORIES for part in path.parts)
 
 
-_DEVICE_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", re.IGNORECASE)
+_DEVICE_NAME = re.compile(
+    r"(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])", re.IGNORECASE
+)
 
 
 def _safe_member_path(name: str, *, strict: bool = False) -> PurePosixPath:
@@ -78,8 +82,9 @@ def _safe_member_path(name: str, *, strict: bool = False) -> PurePosixPath:
     if path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts):
         raise RepositoryIngestionError(f"Unsafe ZIP member path: {name!r}")
     if strict and (
-        ":" in name
-        or any(ord(char) < 32 for char in name)
+        any(char in '<>:"|?*' for char in name)
+        or any(ord(char) < 32 or ord(char) == 127 for char in name)
+        or any(part in {"", "."} for part in name.removesuffix("/").split("/"))
         or any(
             part.endswith((" ", ".")) or _DEVICE_NAME.fullmatch(part.partition(".")[0].rstrip())
             for part in path.parts
@@ -131,7 +136,7 @@ def _validated_members(
     file_count = 0
     total_size = 0
     members = archive.infolist()
-    paths: set[PurePosixPath] = set()
+    paths: dict[str, bool] = {}
     directories: set[PurePosixPath] = set()
     for member in members:
         name = member.orig_filename if limits.strict_member_names else member.filename
@@ -155,9 +160,10 @@ def _validated_members(
                 and member.compress_size != member.file_size
             ):
                 raise RepositoryIngestionError("Inconsistent size for a stored ZIP member")
-            if path in paths:
+            portable_path = unicodedata.normalize("NFC", path.as_posix()).casefold()
+            if portable_path in paths:
                 raise RepositoryIngestionError("Archive contains duplicate paths")
-            paths.add(path)
+            paths[portable_path] = member.is_dir()
         ratio = limits.max_compression_ratio
         if ratio is not None and member.file_size > max(_RATIO_FLOOR, member.compress_size * ratio):
             raise RepositoryIngestionError("Archive exceeds its compression-ratio limit")
@@ -183,6 +189,14 @@ def _validated_members(
             if file_count + len(directories) > limits.max_members:
                 raise RepositoryLimitError("Archive would create too many paths")
         yield member, path
+
+    ordered = sorted(paths)
+    for name, directory in paths.items():
+        if not directory:
+            prefix = name + "/"
+            descendant = bisect_left(ordered, prefix)
+            if descendant < len(ordered) and ordered[descendant].startswith(prefix):
+                raise RepositoryIngestionError("Archive contains a file used as a directory")
 
 
 def _extract_zip(archive_path: Path, destination: Path, limits: IngestionLimits) -> None:
