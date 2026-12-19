@@ -156,19 +156,27 @@
   .standardRole, .standardReplaces, .standardLink { grid-column: 2; }
 }
 @media (max-width: 44rem) {
-  .heroBand { padding-top: 4rem; }
-  .heroWave { margin-top: -1.3rem; }
+  .heroBand { padding: 2.75rem 0 2.25rem; }
+  .heroWave { height: clamp(11rem, 42vw, 18rem); margin-top: -1rem; }
   .heroNotes { display: grid; gap: 1rem; }
+  .sectionBand, .sectionBandAlt, .architecture, .closingBand { padding-block: clamp(2.75rem, 7vw, 4.5rem); }
   .splitGrid, .audienceHeader, .audienceWorkspace, .pipelineLayout, .serviceRegister { display: grid; grid-template-columns: minmax(0,1fr); }
   .threatStagePanel { grid-column: 1; grid-row: auto; }
   .pipelineSticky { position: static; }
   .phaseNav { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .flowRoute { min-height: 5.5rem; }
+  .phaseNav button { min-height: 48px; padding-inline: .35rem; font-size: .88rem; overflow-wrap: anywhere; }
+  .flowRoute { min-height: 5rem; }
+  .specimenBox { padding: .85rem .9rem; }
+}
+@media (max-width: 34rem) {
+  .flowRoute { grid-template-columns: minmax(0,1fr); gap: .35rem; padding-block: .9rem; }
+  .flowEdge { display: flex; align-items: center; gap: .6rem; }
+  .flowEdge svg { width: 3.25rem; flex: none; }
+  .roleFieldItem { grid-template-columns: minmax(0,1fr); gap: .2rem; }
 }
 @media (max-width: 23rem) {
-  .heroHeadline { font-size: 3.2rem; }
+  .heroHeadline { font-size: clamp(2.45rem, 12.5vw, 3.1rem); }
   .markerLabel, .markerLabelActive { font-size: 16px; }
   .standardColumn { grid-template-columns: minmax(0,1fr); }
   .standardRole, .standardReplaces, .standardLink { grid-column: auto; }
-  .flowRoute { gap: .45rem; }
 }

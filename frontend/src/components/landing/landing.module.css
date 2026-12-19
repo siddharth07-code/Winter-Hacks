@@ -249,25 +249,58 @@
 .posterRiskEdge { stroke: var(--warning); stroke-width: 1.8; }
 
 @media (max-width: 720px) {
-  .title { font-size: clamp(4.75rem, 18.4vw, 8rem); }
-  .heroDescription { margin-top: .94rem; }
-  .orbitalLink { margin-top: 1.15rem; }
-  .editorial { margin-bottom: max(6.6rem, calc(env(safe-area-inset-bottom) + 5rem)); }
+  .heroCenter, .exploreCopy {
+    padding-top: calc(3.6rem + env(safe-area-inset-top));
+    padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
+  }
+  .title { font-size: clamp(3.75rem, 17vw, 7.25rem); }
+  .heroDescription { margin-top: .8rem; font-size: clamp(1rem, 4.4vw, 1.35rem); }
+  .heroPromise { margin-top: .5rem; }
+  .heroActions { margin-top: 1.05rem; gap: .55rem .65rem; }
+  .heroActions :is(.orbitalCapsule, .sampleAuditLink), .satinLink .orbitalCapsule {
+    width: clamp(148px, 42vw, 170px);
+    min-height: 44px;
+    padding-inline: 14px;
+    gap: .4rem;
+    border-radius: 11px;
+    font-size: .83rem;
+  }
+  .satinLink { border-radius: 11px; }
+  .satinLink .orbitalCapsule::after { border-radius: 10px; }
+  .heroActions :is(.orbitalArrow, .sampleAuditLink > svg), .satinLink .orbitalArrow {
+    width: 14px;
+    height: 14px;
+  }
+  .orbitalLink { margin-top: 1.05rem; }
+  .editorial { margin-bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
   .chapter[data-slide="assess"] .chapterCopy { margin-left: 0; }
-  .chapter h2 { font-size: clamp(2.8rem, 11vw, 5rem); }
-  .poster { width: 108vw; height: 66dvh; }
+  .chapter h2 { font-size: clamp(2.35rem, 10.2vw, 4.6rem); }
+  .chapterDescription { font-size: clamp(.95rem, 3.8vw, 1.15rem); }
+  .poster { width: 108vw; height: 64dvh; }
   .chapter:not(.hero, .explore) .poster { top: 41%; }
 }
 
+@media (max-width: 350px) {
+  .heroActions :is(.orbitalCapsule, .sampleAuditLink), .satinLink .orbitalCapsule {
+    width: 162px;
+  }
+}
+
 @media (max-height: 475px) {
-  .title { font-size: clamp(3.75rem, 13vw, 8rem); }
-  .heroDescription { margin-top: .85rem; }
-  .heroPromise { margin-top: .5rem; }
-  .chapter h2 { font-size: clamp(2.25rem, 8vh, 4rem); }
-  .editorial { margin-bottom: 4.8rem; }
-  .orbitalLink { margin-top: .8rem; }
-  .heroActions { margin-top: .8rem; }
-  .heroCenter, .exploreCopy { padding-top: .55rem; }
+  .heroCenter, .exploreCopy {
+    padding-top: calc(2.75rem + env(safe-area-inset-top));
+    padding-bottom: calc(2.85rem + env(safe-area-inset-bottom));
+  }
+  .title { font-size: clamp(3rem, 12vh, 5.8rem); }
+  .heroDescription { margin-top: .45rem; font-size: clamp(.95rem, 3.6vh, 1.25rem); }
+  .heroPromise { margin-top: .3rem; font-size: .85rem; }
+  .chapter h2 { font-size: clamp(2rem, 8.2vh, 3.5rem); margin-bottom: .5rem; }
+  .editorial { margin-bottom: calc(3.2rem + env(safe-area-inset-bottom)); }
+  .orbitalLink { margin-top: .65rem; }
+  .heroActions { margin-top: .65rem; gap: .5rem .85rem; }
+  .heroActions :is(.orbitalCapsule, .sampleAuditLink), .satinLink .orbitalCapsule {
+    min-height: 44px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

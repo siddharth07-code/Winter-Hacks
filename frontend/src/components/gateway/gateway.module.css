@@ -75,14 +75,21 @@
   .gateway { grid-template-columns:55% 45% }
 }
 @media (max-width:730px) {
-  .gateway { display:flex; flex-direction:column; position:relative }
-  .art { height:clamp(240px,38svh,370px) }
-  .brand { top:18px; font-size:27px }
-  .caption { left:6%; bottom:6%; font-size:clamp(11px,2.8vw,14px); text-shadow:0 1px 5px black }
-  .caption p:nth-child(2) { font-size:clamp(24px,6.4vw,36px) }
-  .access { position:static; flex:1; padding:2em 6%; border:0; border-top:1px solid #33332c }
-  .home { top:10px; right:6%; text-shadow:0 1px 4px black }
-  .main { max-width:430px }
-  .main form, .bottom, .primary { margin-top:1.2em }
+  .gateway { display:flex; flex-direction:column; position:relative; min-height:100dvh }
+  .art { height:clamp(180px,30dvh,300px) }
+  .brand { top:max(14px,env(safe-area-inset-top)); left:max(6%,env(safe-area-inset-left)); font-size:27px }
+  .caption { left:max(6%,env(safe-area-inset-left)); right:max(6%,env(safe-area-inset-right)); bottom:6%; font-size:clamp(11px,2.8vw,14px); text-shadow:0 1px 5px black }
+  .caption p:nth-child(2) { font-size:clamp(22px,6vw,34px) }
+  .access { position:static; flex:1; padding:1.5em max(6%,env(safe-area-inset-right)) calc(1.75em + env(safe-area-inset-bottom)) max(6%,env(safe-area-inset-left)); border:0; border-top:1px solid #33332c }
+  .home { top:max(8px,env(safe-area-inset-top)); right:max(6%,env(safe-area-inset-right)); text-shadow:0 1px 4px black }
+  .main { max-width:430px; margin-inline:auto }
+  .field input { font-size:max(16px,.95em) }
+  .main form, .bottom, .primary { margin-top:1.15em }
   .bottom { padding-top:.8em }
+}
+@media (max-height:500px) and (max-width:900px) {
+  .art { height:72px }
+  .caption { display:none }
+  .access { padding-block:1rem calc(1.25rem + env(safe-area-inset-bottom)) }
+  .main h1 { font-size:clamp(24px,6vh,34px) }
 }

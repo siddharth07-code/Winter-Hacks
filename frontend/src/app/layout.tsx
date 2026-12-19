@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Providers } from "@/components/providers";
 import { MarketingFooter, SiteHeader } from "@/components/navigation";
@@ -9,6 +9,12 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: { default: "Qyphra | Discover. Assess. Evolve.", template: "%s | Qyphra" },
   description: "Static cryptographic discovery, risk assessment, and post-quantum migration planning.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

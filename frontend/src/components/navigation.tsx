@@ -40,7 +40,6 @@ export function MarketingFooter() {
           <a href="https://github.com/siddharth07-code/Winter-Hacks" target="_blank" rel="noreferrer">GitHub</a>
           <a href="https://csrc.nist.gov/projects/post-quantum-cryptography" target="_blank" rel="noreferrer">NIST PQC</a>
         </nav>
-        <Link href="/about#architecture" className="footer-aws">Built on AWS</Link>
       </div>
     </footer>
   );

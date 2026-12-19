@@ -171,7 +171,7 @@ export function OrbitalCta({ href, label, satin = false }: { href: string; label
   return (
     <Link ref={anchor} href={href} className={satin ? `${styles.orbitalLink} ${styles.satinLink}` : styles.orbitalLink}>
       <span className={styles.orbitalCapsule}>
-        <svg className={styles.orbitalTrack} viewBox="0 0 196 50" fill="none" aria-hidden="true" focusable="false">
+        <svg className={styles.orbitalTrack} viewBox="0 0 196 50" preserveAspectRatio="none" fill="none" aria-hidden="true" focusable="false">
           <defs>
             <linearGradient id={trailId} gradientUnits="userSpaceOnUse" ref={gradient}
               x1={restingTrail.tail.x} y1={restingTrail.tail.y} x2={restingTrail.head.x} y2={restingTrail.head.y}>
