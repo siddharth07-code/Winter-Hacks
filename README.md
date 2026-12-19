@@ -32,7 +32,8 @@
   <a href="https://qyphra.amplify.app/">Launch Workspace</a> ·
   <a href="#aws-architecture">AWS Architecture</a> ·
   <a href="#cli-reference">CLI Reference</a> ·
-  <a href="#local-setup">Local Setup</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#development">Development</a> ·
   <a href="docs/api.md">API Docs</a>
 </p>
 
@@ -43,6 +44,31 @@
 Qyphra scans source repositories, X.509 certificates, TLS settings, and package manifests without executing untrusted code. It produces file-and-line cryptographic provenance, deterministic Policy 1.0 risk scores, static dependency graphs, cited NIST and IETF guidance, and CycloneDX 1.6 Cryptographic Bills of Materials (CBOM).
 
 The platform runs as a local CLI (`qyphra`, with `ecdat` compatibility), a FastAPI service backed by an asynchronous Amazon SQS worker, and a Next.js scanning workspace deployed at **[qyphra.amplify.app](https://qyphra.amplify.app/)**. Project reference: `SIH26164`.
+
+---
+
+## Installation
+
+Qyphra v0.1.1 is available on [PyPI](https://pypi.org/project/qyphra/) and requires Python 3.11 or later.
+
+```bash
+pip install qyphra
+```
+
+For an isolated CLI installation with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv tool install qyphra
+```
+
+### Quick start
+
+Run these commands from the repository you want to scan:
+
+```bash
+qyphra --version
+qyphra scan . --all
+```
 
 ---
 
@@ -292,7 +318,9 @@ Full IAM policies, environment variables, and operational tuning are documented 
 
 ---
 
-## Local setup
+## Development
+
+Follow these instructions to run Qyphra from a source checkout.
 
 ### Prerequisites
 
@@ -429,7 +457,7 @@ qyphra worker --reconcile-dlq  # run one bounded DLQ reconciliation pass and exi
 
 ### Compatibility with ECDAT
 
-`ecdat` remains available as a compatibility CLI alias (`ecdat = "ecdat.cli:legacy_main"`), accepting the same commands and flags and emitting identical JSON payloads for `scan`, `assess`, `graph`, and `cbom`. The installed Python distribution name and import namespace stay `ecdat`, and report schemas retain existing finding IDs, CBOM occurrence references, and `ecdat:` property names.
+`ecdat` remains available as a compatibility CLI alias (`ecdat = "ecdat.cli:legacy_main"`), accepting the same commands and flags and emitting identical JSON payloads for `scan`, `assess`, `graph`, and `cbom`. The Python distribution is `qyphra`. The import namespace remains `ecdat`, and report schemas retain existing finding IDs, CBOM occurrence references, and `ecdat:` property names.
 
 ---
 
