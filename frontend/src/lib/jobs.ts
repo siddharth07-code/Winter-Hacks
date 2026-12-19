@@ -51,10 +51,16 @@ export function rememberScan(id: string) {
 
 function expireScan(id: string, subject: string | null) {
   if (!subject || subject !== authSubject()) return;
-  const expired = scanIds(expiredSnapshot()).filter((value) => value !== id);
-  writeSession(scoped(expiredKey), [id, ...expired].slice(0, 32).join(","));
-  writeSession(scoped(recentKey), scanIds(recentSnapshot()).filter((value) => value !== id).join(","));
+  const normalized = id.toLowerCase();
+  const expired = scanIds(expiredSnapshot()).filter((value) => value !== normalized);
+  writeSession(scoped(expiredKey), [normalized, ...expired].slice(0, 32).join(","));
+  writeSession(scoped(recentKey), scanIds(recentSnapshot()).filter((value) => value !== normalized).join(","));
   window.dispatchEvent(new Event(changed));
+}
+
+export function forgetScan(id: string, subject: string | null = authSubject()) {
+  if (!validScanId(id)) return;
+  expireScan(id, subject);
 }
 
 export function clearScanHistory(subject: string) {

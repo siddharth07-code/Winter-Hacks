@@ -58,9 +58,54 @@ body:has(.observatory) > main { min-height: 100svh; }
 .workspace-tools .section-heading span { font-size: .66rem; }
 .workspace-tools .recent-empty { color: var(--muted); padding-block: .9rem .2rem; font-size: .84rem; }
 .workspace-tools :is(.run-row, .tool-section summary) { min-height: 44px; }
-.workspace-tools .run-row { padding-inline: 0; }
+.workspace-tools .run-item { display: flex; align-items: center; gap: .35rem; border-bottom: 1px solid var(--line); }
+.workspace-tools .run-row { flex: 1; min-width: 0; border-bottom: 0; padding-inline: 0; }
 .workspace-tools .run-row .run-id { font-size: .7rem; }
 .workspace-tools .run-row svg { flex: none; }
+.workspace-tools .run-delete {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.workspace-tools .run-delete:not(:disabled):hover {
+  border-color: #a96e6c;
+  background: #2a1819;
+  color: var(--danger);
+}
+.workspace-tools .run-delete:disabled { opacity: .35; }
+.delete-status { margin-top: .5rem; font-size: .82rem; color: var(--success); }
+.delete-dialog { width: min(30rem, calc(100% - 1.5rem)); }
+.delete-dialog-body { display: grid; gap: .65rem; font-size: .9rem; color: var(--muted); }
+.delete-dialog-id {
+  padding: .45rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: .78rem;
+  overflow-wrap: anywhere;
+}
+.delete-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: .6rem;
+  margin-top: 1.15rem;
+  padding-top: .85rem;
+  border-top: 1px solid var(--line);
+}
+.observatory .button-danger {
+  border-color: #a96e6c;
+  background: #3a1f21;
+  color: var(--danger);
+}
+.observatory .button-danger:not(:disabled):hover {
+  border-color: var(--danger);
+  background: #4e2729;
+}
 .workspace-tools .tool-section summary { color: var(--muted); font-size: .84rem; align-content: center; }
 .workspace-tools .tool-section[open] summary { color: var(--ink); }
 

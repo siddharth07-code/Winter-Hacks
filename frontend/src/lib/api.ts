@@ -62,6 +62,25 @@ async function read<T>(request: Promise<{ data?: T; error?: unknown; response: R
   throw new ApiError(serverMessage(result.error, "The API could not complete this request."), result.response.status, detail?.error?.code);
 }
 
+async function sendVoid(
+  request: Promise<{ error?: unknown; response: Response }>,
+): Promise<void> {
+  let result: Awaited<typeof request>;
+  try {
+    result = await request;
+  } catch (error) {
+    if (error instanceof ApiError || (error instanceof Error && error.name === "AbortError")) throw error;
+    throw new ApiError("Could not reach the Qyphra API. Check that the local server is running.", 0);
+  }
+  if (result.response.ok) return;
+  const detail = result.error as Partial<components["schemas"]["ErrorResponse"]> | undefined;
+  throw new ApiError(
+    serverMessage(result.error, "The API could not complete this request."),
+    result.response.status,
+    detail?.error?.code,
+  );
+}
+
 function byId(id: string, signal?: AbortSignal) {
   return { params: { path: { id } }, signal };
 }
@@ -124,6 +143,8 @@ export const api = {
   scanHistory: (cursor?: string, signal?: AbortSignal) =>
     read(client.GET("/api/v1/scans", { params: { query: { cursor } }, signal })),
   job: (id: string, signal?: AbortSignal) => read(client.GET("/api/v1/scans/{id}", byId(id, signal))),
+  deleteScan: (id: string, signal?: AbortSignal) =>
+    sendVoid(client.DELETE("/api/v1/scans/{id}", byId(id, signal))),
   findings: (id: string, signal?: AbortSignal) =>
     read(client.GET("/api/v1/scans/{id}/findings", byId(id, signal))),
   guidance: (id: string, findingId: string, signal?: AbortSignal) =>

@@ -3,31 +3,156 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, FileArchive, Upload } from "lucide-react";
-import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { ArrowRight, FileArchive, Trash2, Upload } from "lucide-react";
+import { useEffect, useId, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { api, ApiError, errorMessage, validScanId, type Job } from "@/lib/api";
 import { authSessionVersion, authSubject, useAuth } from "@/lib/auth-client";
-import { jobKey, rememberScan, useJob, useRecentScans } from "@/lib/jobs";
+import { forgetScan, jobKey, rememberScan, useJob, useRecentScans } from "@/lib/jobs";
 import { Notice, Tag } from "./ui";
 
 const historyKey = (subject: string | null) => ["scan-history", subject];
+const isActiveState = (state: string) =>
+  state === "queued" || state === "running" || state === "Checking";
 
-function RecentScan({ id }: { id: string }) {
+function RecentScan({
+  id,
+  deletingId,
+  onRequestDelete,
+}: {
+  id: string;
+  deletingId: string | null;
+  onRequestDelete: (id: string, state: string) => void;
+}) {
   const { query: job } = useJob(id);
-  return <ScanHistoryRow id={id} state={job.isError ? "Unavailable" : (job.data?.state ?? "Checking")} />;
+  const state = job.isError ? "Unavailable" : (job.data?.state ?? "Checking");
+  return (
+    <ScanHistoryRow
+      id={id}
+      state={state}
+      deleting={deletingId === id}
+      onRequestDelete={onRequestDelete}
+    />
+  );
 }
 
-function ScanHistoryRow({ id, state }: { id: string; state: string }) {
+function ScanHistoryRow({
+  id,
+  state,
+  deleting,
+  onRequestDelete,
+}: {
+  id: string;
+  state: string;
+  deleting: boolean;
+  onRequestDelete: (id: string, state: string) => void;
+}) {
+  const active = isActiveState(state);
+  const label = active
+    ? `Cannot delete active scan ${id}`
+    : `Delete scan ${id}`;
   return (
-    <li>
+    <li className="run-item">
       <Link href={`/workspace/scans/${id}`} className="run-row">
-        <span className="run-id mono">{id}</span><Tag label={state} /><ArrowRight size={16} aria-hidden="true" />
+        <span className="run-id mono">{id}</span>
+        <Tag label={state} />
+        <ArrowRight size={16} aria-hidden="true" />
       </Link>
+      <button
+        type="button"
+        className="icon-button run-delete"
+        aria-label={label}
+        title={active ? "Wait for the scan to finish before deleting it" : "Delete scan"}
+        disabled={active || deleting}
+        onClick={() => onRequestDelete(id, state)}
+      >
+        <Trash2 size={15} strokeWidth={1.7} aria-hidden="true" />
+      </button>
     </li>
   );
 }
 
+function DeleteScanDialog({
+  scanId,
+  pending,
+  error,
+  onCancel,
+  onConfirm,
+}: {
+  scanId: string | null;
+  pending: boolean;
+  error: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+  const descId = useId();
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (scanId && !dialog.open) {
+      dialog.showModal();
+      cancelRef.current?.focus();
+    } else if (!scanId && dialog.open) {
+      dialog.close();
+    }
+  }, [scanId]);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="guidance-dialog delete-dialog"
+      aria-labelledby={titleId}
+      aria-describedby={descId}
+      onCancel={(event) => {
+        if (pending) {
+          event.preventDefault();
+          return;
+        }
+        onCancel();
+      }}
+      onClose={() => {
+        if (!pending && scanId) onCancel();
+      }}
+    >
+      <div className="guidance-header">
+        <h2 id={titleId}>Delete scan</h2>
+      </div>
+      <div className="delete-dialog-body">
+        <p id={descId}>
+          This permanently removes the stored scan record and its generated reports
+          (findings, assessment, dependency graph, and CBOM). This action cannot be undone.
+        </p>
+        {scanId && <p className="delete-dialog-id mono">{scanId}</p>}
+        {error && <p className="field-error" role="alert">{error}</p>}
+      </div>
+      <div className="delete-dialog-actions">
+        <button
+          ref={cancelRef}
+          type="button"
+          className="button button-secondary"
+          disabled={pending}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="button button-danger"
+          disabled={pending}
+          onClick={onConfirm}
+        >
+          {pending ? "Deleting…" : "Delete scan"}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
 export function Workspace() {
+  const queryClient = useQueryClient();
   const recent = useRecentScans();
   const subject = useAuth().session?.subject ?? null;
   const history = useInfiniteQuery({
@@ -46,7 +171,58 @@ export function Workspace() {
   const health = useQuery({ queryKey: ["health"], queryFn: ({ signal }) => api.health(signal) });
   const [id, setId] = useState("");
   const [invalid, setInvalid] = useState(false);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [deleteStatus, setDeleteStatus] = useState("");
+  const inFlightDelete = useRef<string | null>(null);
   const router = useRouter();
+
+  const deleteMutation = useMutation({
+    mutationFn: ({ scanId }: { scanId: string; owner: string | null; version: number }) =>
+      api.deleteScan(scanId),
+    onSuccess: async (_, { scanId, owner, version }) => {
+      if (owner !== authSubject() || version !== authSessionVersion()) return;
+      const normalized = scanId.toLowerCase();
+      forgetScan(normalized, owner);
+      await queryClient.cancelQueries({ queryKey: ["scan-job", owner, normalized] });
+      await queryClient.cancelQueries({ queryKey: ["report", owner, normalized] });
+      queryClient.removeQueries({ queryKey: ["scan-job", owner, normalized] });
+      queryClient.removeQueries({ queryKey: ["report", owner, normalized] });
+      await queryClient.invalidateQueries({ queryKey: historyKey(owner) });
+      setPendingDeleteId(null);
+      setDeleteError("");
+      setDeleteStatus(`Deleted scan ${normalized}.`);
+    },
+    onError: (error, { owner, version }) => {
+      if (owner !== authSubject() || version !== authSessionVersion()) return;
+      setDeleteError(errorMessage(error));
+    },
+    onSettled: () => {
+      inFlightDelete.current = null;
+    },
+  });
+
+  function requestDelete(scanId: string, state: string) {
+    if (isActiveState(state) || deleteMutation.isPending || inFlightDelete.current) return;
+    setDeleteError("");
+    setDeleteStatus("");
+    setPendingDeleteId(scanId);
+  }
+
+  function closeDeleteDialog() {
+    if (deleteMutation.isPending || inFlightDelete.current) return;
+    setPendingDeleteId(null);
+    setDeleteError("");
+  }
+
+  function confirmDelete() {
+    if (!pendingDeleteId || deleteMutation.isPending || inFlightDelete.current) return;
+    const owner = authSubject();
+    if (!owner) return;
+    setDeleteError("");
+    inFlightDelete.current = pendingDeleteId;
+    deleteMutation.mutate({ scanId: pendingDeleteId, owner, version: authSessionVersion() });
+  }
 
   function openScan(event: FormEvent) {
     event.preventDefault();
@@ -69,19 +245,20 @@ export function Workspace() {
         <aside className="workspace-tools" aria-label="Scan history">
         <section>
           <div className="section-heading"><h2>{persistent ? "Scan history" : "Recent scans"}</h2><span>{persistent ? "Account" : "This session"}</span></div>
+          {deleteStatus && <p className="delete-status" role="status">{deleteStatus}</p>}
           {history.isError && !history.data ? <p role="alert">Could not load scan history. <button type="button" onClick={() => void history.refetch()}>Retry</button></p> :
             history.isPending ? <p role="status">Loading scans…</p> :
             persistent ? <>
               {scans.length > 0 ? <ul className="run-list">{scans.map((scan) =>
                 scan.state === "queued" || scan.state === "running"
-                  ? <RecentScan key={scan.id} id={scan.id} />
-                  : <ScanHistoryRow key={scan.id} id={scan.id} state={scan.state} />,
+                  ? <RecentScan key={scan.id} id={scan.id} deletingId={deleteMutation.isPending ? pendingDeleteId : null} onRequestDelete={requestDelete} />
+                  : <ScanHistoryRow key={scan.id} id={scan.id} state={scan.state} deleting={deleteMutation.isPending && pendingDeleteId === scan.id} onRequestDelete={requestDelete} />,
               )}</ul> : <p className="recent-empty">{history.hasNextPage ? "No visible scans on the loaded pages." : "No scans in this account."}</p>}
               {history.hasNextPage && <button className="button button-secondary" type="button"
                 disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>
                 {history.isFetchNextPageError ? "Retry loading scans" : "Load more scans"}
               </button>}
-            </> : recent.length ? <ul className="run-list">{recent.map((item) => <RecentScan key={item} id={item} />)}</ul> :
+            </> : recent.length ? <ul className="run-list">{recent.map((item) => <RecentScan key={item} id={item} deletingId={deleteMutation.isPending ? pendingDeleteId : null} onRequestDelete={requestDelete} />)}</ul> :
               <p className="recent-empty">No scans in this session.</p>}
         </section>
           <details className="tool-section">
@@ -101,6 +278,13 @@ export function Workspace() {
           </section>}
         </aside>
       </div>
+      <DeleteScanDialog
+        scanId={pendingDeleteId}
+        pending={deleteMutation.isPending}
+        error={deleteError}
+        onCancel={closeDeleteDialog}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }
