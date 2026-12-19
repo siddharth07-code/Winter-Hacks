@@ -1,0 +1,166 @@
+{
+  "ambiguous_detected": [],
+  "benchmark_version": "1.0.0",
+  "corpus": {
+    "directory": "benchmarks/detection/corpus",
+    "dynamic_ambiguous": 4,
+    "expected_negatives": 16,
+    "expected_positives": 70,
+    "out_of_scope_unsupported": 5,
+    "scan_errors": [],
+    "scanned_files": 8,
+    "skipped_files": 0,
+    "total_scanner_findings": 64
+  },
+  "environment": {
+    "machine": "arm64",
+    "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
+    "python": "3.13.14"
+  },
+  "false_negatives": [
+    {
+      "algorithm": "PBKDF2",
+      "category": "java",
+      "file": "JavaCases.java",
+      "kind": "supported",
+      "line": 23,
+      "missing_count": 1
+    },
+    {
+      "algorithm": "ECDH",
+      "category": "go",
+      "file": "go_cases.go",
+      "kind": "supported",
+      "line": 29,
+      "missing_count": 1
+    },
+    {
+      "algorithm": "DSA",
+      "category": "go",
+      "file": "go_cases.go",
+      "kind": "supported",
+      "line": 30,
+      "missing_count": 1
+    },
+    {
+      "algorithm": "DES",
+      "category": "javascript",
+      "file": "javascript_cases.js",
+      "kind": "supported",
+      "line": 12,
+      "missing_count": 1
+    },
+    {
+      "algorithm": "SHA-1",
+      "category": "python",
+      "file": "python_cases.py",
+      "kind": "alias",
+      "line": 20,
+      "missing_count": 1
+    },
+    {
+      "algorithm": "3DES",
+      "category": "python",
+      "file": "python_cases.py",
+      "kind": "supported",
+      "line": 25,
+      "missing_count": 1
+    },
+    {
+      "algorithm": "RSA",
+      "category": "typescript",
+      "file": "typescript_cases.ts",
+      "kind": "supported",
+      "line": 15,
+      "missing_count": 1
+    }
+  ],
+  "false_positives": [
+    {
+      "algorithm": "MD5",
+      "category": "javascript",
+      "extra_count": 1,
+      "file": "javascript_cases.js",
+      "line": 23,
+      "lookalike": true
+    }
+  ],
+  "generated_at": "2026-12-19T11:32:03.584154+00:00",
+  "lookalike_false_positives": [
+    {
+      "algorithm": "MD5",
+      "category": "javascript",
+      "extra_count": 1,
+      "file": "javascript_cases.js",
+      "line": 23,
+      "lookalike": true
+    }
+  ],
+  "overall": {
+    "f1": 0.9403,
+    "fn": 7,
+    "fp": 1,
+    "precision": 0.9844,
+    "recall": 0.9,
+    "tp": 63
+  },
+  "per_category": {
+    "go": {
+      "f1": 0.9,
+      "fn": 2,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 0.8182,
+      "tp": 9
+    },
+    "java": {
+      "f1": 0.9565,
+      "fn": 1,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 0.9167,
+      "tp": 11
+    },
+    "javascript": {
+      "f1": 0.8889,
+      "fn": 1,
+      "fp": 1,
+      "precision": 0.8889,
+      "recall": 0.8889,
+      "tp": 8
+    },
+    "python": {
+      "f1": 0.9412,
+      "fn": 2,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 0.8889,
+      "tp": 16
+    },
+    "tls": {
+      "f1": 1.0,
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tp": 12
+    },
+    "typescript": {
+      "f1": 0.9091,
+      "fn": 1,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 0.8333,
+      "tp": 5
+    },
+    "x509": {
+      "f1": 1.0,
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tp": 2
+    }
+  },
+  "unsupported_detected": []
+}

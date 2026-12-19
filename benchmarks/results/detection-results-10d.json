@@ -1,0 +1,91 @@
+{
+  "ambiguous_detected": [],
+  "benchmark_version": "1.0.0",
+  "corpus": {
+    "directory": "benchmarks/detection/corpus",
+    "dynamic_ambiguous": 4,
+    "expected_negatives": 16,
+    "expected_positives": 70,
+    "out_of_scope_unsupported": 5,
+    "scan_errors": [],
+    "scanned_files": 8,
+    "skipped_files": 0,
+    "total_scanner_findings": 70
+  },
+  "environment": {
+    "machine": "arm64",
+    "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
+    "python": "3.13.14"
+  },
+  "false_negatives": [],
+  "false_positives": [],
+  "generated_at": "2026-12-19T11:41:36.763696+00:00",
+  "lookalike_false_positives": [],
+  "overall": {
+    "f1": 1.0,
+    "fn": 0,
+    "fp": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "tp": 70
+  },
+  "per_category": {
+    "go": {
+      "f1": 1.0,
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tp": 11
+    },
+    "java": {
+      "f1": 1.0,
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tp": 12
+    },
+    "javascript": {
+      "f1": 1.0,
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tp": 9
+    },
+    "python": {
+      "f1": 1.0,
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tp": 18
+    },
+    "tls": {
+      "f1": 1.0,
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tp": 12
+    },
+    "typescript": {
+      "f1": 1.0,
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tp": 6
+    },
+    "x509": {
+      "f1": 1.0,
+      "fn": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "tp": 2
+    }
+  },
+  "unsupported_detected": []
+}

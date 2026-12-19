@@ -1,0 +1,293 @@
+{
+  "benchmark_version": "1.0.0",
+  "cli_ingestion_limits": {
+    "max_archive_size_bytes": 52428800,
+    "max_compression_ratio": 200,
+    "max_file_size_bytes": 5242880,
+    "max_files": 10000,
+    "max_members": 50000,
+    "max_total_size_bytes": 104857600,
+    "strict_member_names": true
+  },
+  "generated_at": "2026-12-19T11:33:34.917274+00:00",
+  "hardware": {
+    "cpu_brand": "Apple M4",
+    "cpu_count": 10,
+    "machine": "arm64",
+    "memory_bytes": 17179869184,
+    "parent_ru_maxrss_raw": 376537088,
+    "platform": "macOS-27.0-arm64-arm-64bit-Mach-O",
+    "python": "3.13.14"
+  },
+  "methodology": {
+    "archive_note": "Generated archives live strictly in a temp dir and are deleted on exit",
+    "comparison": "Unified `qyphra scan <target> --all -q` vs 4 standalone commands",
+    "p95_method": "linear interpolation between sorted samples",
+    "rss_measurement": "`/usr/bin/time -l` maximum resident set size (bytes -> MiB)"
+  },
+  "oversized_archive_check": {
+    "error": "Archive exceeds 52428800 compressed bytes",
+    "rejected": true
+  },
+  "results": [
+    {
+      "label": "synth_100_dir",
+      "measured_runs": 5,
+      "meta": {
+        "bytes": 12852,
+        "source_files": 100,
+        "total_files": 102
+      },
+      "scan_all": {
+        "median_s": 0.3752,
+        "p95_s": 0.381,
+        "peak_rss_mib": 149.41,
+        "runs_s": [
+          0.3721,
+          0.3715,
+          0.3819,
+          0.3772,
+          0.3752
+        ],
+        "throughput_files_per_s": 266.5
+      },
+      "separate_4": {
+        "median_s": 0.5046,
+        "p95_s": 0.5119,
+        "peak_rss_mib": 54.56,
+        "runs_s": [
+          0.501,
+          0.4961,
+          0.5046,
+          0.5112,
+          0.512
+        ],
+        "throughput_files_per_s": 198.2
+      },
+      "speedup_x": 1.34,
+      "status": "ok",
+      "warmup_runs": 1
+    },
+    {
+      "label": "synth_100_zip",
+      "measured_runs": 5,
+      "meta": {
+        "archive_bytes": 20268,
+        "bytes": 12852,
+        "source_files": 100,
+        "total_files": 102
+      },
+      "scan_all": {
+        "median_s": 0.3898,
+        "p95_s": 0.3967,
+        "peak_rss_mib": 149.45,
+        "runs_s": [
+          0.3898,
+          0.3971,
+          0.3869,
+          0.395,
+          0.3871
+        ],
+        "throughput_files_per_s": 256.5
+      },
+      "separate_4": {
+        "median_s": 0.5944,
+        "p95_s": 0.641,
+        "peak_rss_mib": 54.67,
+        "runs_s": [
+          0.5642,
+          0.6479,
+          0.6134,
+          0.588,
+          0.5944
+        ],
+        "throughput_files_per_s": 168.2
+      },
+      "speedup_x": 1.52,
+      "status": "ok",
+      "warmup_runs": 1
+    },
+    {
+      "label": "synth_1000_dir",
+      "measured_runs": 5,
+      "meta": {
+        "bytes": 128472,
+        "source_files": 1000,
+        "total_files": 1002
+      },
+      "scan_all": {
+        "median_s": 0.7664,
+        "p95_s": 0.7751,
+        "peak_rss_mib": 192.42,
+        "runs_s": [
+          0.7695,
+          0.7765,
+          0.7582,
+          0.7664,
+          0.7527
+        ],
+        "throughput_files_per_s": 1304.9
+      },
+      "separate_4": {
+        "median_s": 1.0345,
+        "p95_s": 1.0394,
+        "peak_rss_mib": 97.14,
+        "runs_s": [
+          1.0357,
+          1.0276,
+          1.0345,
+          1.0283,
+          1.0403
+        ],
+        "throughput_files_per_s": 966.7
+      },
+      "speedup_x": 1.35,
+      "status": "ok",
+      "warmup_runs": 1
+    },
+    {
+      "label": "synth_1000_zip",
+      "measured_runs": 5,
+      "meta": {
+        "archive_bytes": 202535,
+        "bytes": 128472,
+        "source_files": 1000,
+        "total_files": 1002
+      },
+      "scan_all": {
+        "median_s": 0.8659,
+        "p95_s": 0.8831,
+        "peak_rss_mib": 192.55,
+        "runs_s": [
+          0.8869,
+          0.8605,
+          0.8659,
+          0.8609,
+          0.8679
+        ],
+        "throughput_files_per_s": 1154.8
+      },
+      "separate_4": {
+        "median_s": 1.5041,
+        "p95_s": 1.5134,
+        "peak_rss_mib": 97.39,
+        "runs_s": [
+          1.5029,
+          1.4946,
+          1.5041,
+          1.5147,
+          1.5082
+        ],
+        "throughput_files_per_s": 664.9
+      },
+      "speedup_x": 1.74,
+      "status": "ok",
+      "warmup_runs": 1
+    },
+    {
+      "label": "synth_5000_dir",
+      "measured_runs": 3,
+      "meta": {
+        "bytes": 644472,
+        "source_files": 5000,
+        "total_files": 5002
+      },
+      "scan_all": {
+        "median_s": 2.8133,
+        "p95_s": 2.8624,
+        "peak_rss_mib": 468.11,
+        "runs_s": [
+          2.7951,
+          2.8679,
+          2.8133
+        ],
+        "throughput_files_per_s": 1777.3
+      },
+      "separate_4": {
+        "median_s": 3.6953,
+        "p95_s": 3.7114,
+        "peak_rss_mib": 277.84,
+        "runs_s": [
+          3.6953,
+          3.7132,
+          3.672
+        ],
+        "throughput_files_per_s": 1353.1
+      },
+      "speedup_x": 1.31,
+      "status": "ok",
+      "warmup_runs": 1
+    },
+    {
+      "label": "synth_5000_zip",
+      "measured_runs": 3,
+      "meta": {
+        "archive_bytes": 1018014,
+        "bytes": 644472,
+        "source_files": 5000,
+        "total_files": 5002
+      },
+      "scan_all": {
+        "median_s": 3.4131,
+        "p95_s": 3.4137,
+        "peak_rss_mib": 468.16,
+        "runs_s": [
+          3.4131,
+          3.4137,
+          3.3483
+        ],
+        "throughput_files_per_s": 1465.0
+      },
+      "separate_4": {
+        "median_s": 5.8228,
+        "p95_s": 5.8288,
+        "peak_rss_mib": 278.94,
+        "runs_s": [
+          5.7603,
+          5.8295,
+          5.8228
+        ],
+        "throughput_files_per_s": 858.7
+      },
+      "speedup_x": 1.71,
+      "status": "ok",
+      "warmup_runs": 1
+    },
+    {
+      "label": "archive_48mib_near_limit",
+      "measured_runs": 3,
+      "meta": {
+        "archive_bytes": 50351164,
+        "archive_mib": 48.02,
+        "blob_bytes": 50331648,
+        "blob_files": 12,
+        "source_files": 100
+      },
+      "scan_all": {
+        "median_s": 0.4243,
+        "p95_s": 0.4253,
+        "peak_rss_mib": 150.31,
+        "runs_s": [
+          0.4254,
+          0.4243,
+          0.4178
+        ],
+        "throughput_files_per_s": 235.7
+      },
+      "separate_4": {
+        "median_s": 0.6911,
+        "p95_s": 0.6954,
+        "peak_rss_mib": 53.66,
+        "runs_s": [
+          0.6911,
+          0.6891,
+          0.6958
+        ],
+        "throughput_files_per_s": 144.7
+      },
+      "speedup_x": 1.63,
+      "status": "ok",
+      "warmup_runs": 1
+    }
+  ]
+}
