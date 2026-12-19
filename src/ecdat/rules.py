@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from .models import Primitive, RiskLevel
+
+_AES_MODE = re.compile(r"AES(?:128|192|256)?(?:ECB|CBC|CTR|CFB|OFB|GCM|CCM)")
+_TDES_MODE = re.compile(r"DES(?:EDE3?|3)(?:ECB|CBC|CTR|CFB|OFB)?")
+_DES_MODE = re.compile(r"DES(?:ECB|CBC|CTR|CFB|OFB)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +84,15 @@ def normalize_algorithm(value: str) -> str | None:
         "PBKDF2HMAC": "PBKDF2",
         "SCRYPT": "SCRYPT",
     }
-    return aliases.get(compact)
+    if compact in aliases:
+        return aliases[compact]
+    if _AES_MODE.fullmatch(compact):
+        return "AES"
+    if _TDES_MODE.fullmatch(compact):
+        return "3DES"
+    if _DES_MODE.fullmatch(compact):
+        return "DES"
+    return None
 
 
 def profile_for(value: str) -> AlgorithmProfile | None:

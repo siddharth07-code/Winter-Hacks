@@ -577,10 +577,6 @@ def _write_scan_all(
             [args.graphml], source=source, force=args.force, reject_inside_source=True
         )
 
-    from .corpus_fetch import CorpusError
-    from .finding_guidance import guidance_for_findings
-    from .retrieval import open_index
-
     limits = GraphLimits()
     subjects = []
     for selector in args.impact:
@@ -615,17 +611,40 @@ def _write_scan_all(
     corpus_dir = _resolve_corpus_dir(args)
     guidance_payload: dict[str, Any] | None = None
     guidance_warning: str | None = None
-    try:
-        index = open_index(corpus_dir)
-        guidance_payload = guidance_for_findings(index, scan_report.findings)
-        guidance_status: dict[str, Any] = {"available": True, "directory": str(corpus_dir)}
-    except (OSError, CorpusError) as exc:
+    manifest_file = corpus_dir / "manifest.json"
+    index_file = corpus_dir / "retrieval-v1.npz"
+    if not manifest_file.is_file():
+        reason = "no local corpus manifest; run corpus sync"
+        guidance_status: dict[str, Any] = {
+            "available": False,
+            "directory": str(corpus_dir),
+            "reason": reason,
+        }
+        guidance_warning = f"standards guidance unavailable ({reason})"
+    elif not index_file.is_file():
+        reason = "no retrieval index; run corpus index"
         guidance_status = {
             "available": False,
             "directory": str(corpus_dir),
-            "reason": str(exc),
+            "reason": reason,
         }
-        guidance_warning = f"standards guidance unavailable ({exc})"
+        guidance_warning = f"standards guidance unavailable ({reason})"
+    else:
+        from .corpus_fetch import CorpusError
+        from .finding_guidance import guidance_for_findings
+        from .retrieval import open_index
+
+        try:
+            index = open_index(corpus_dir)
+            guidance_payload = guidance_for_findings(index, scan_report.findings)
+            guidance_status = {"available": True, "directory": str(corpus_dir)}
+        except (OSError, CorpusError) as exc:
+            guidance_status = {
+                "available": False,
+                "directory": str(corpus_dir),
+                "reason": str(exc),
+            }
+            guidance_warning = f"standards guidance unavailable ({exc})"
 
     bundle = {
         "schema_version": "1.0",

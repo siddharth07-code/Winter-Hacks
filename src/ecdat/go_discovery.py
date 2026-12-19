@@ -41,6 +41,12 @@ _GO_APIS = {
         "Verify": ("ECDSA", "verify"),
         "VerifyASN1": ("ECDSA", "verify"),
     },
+    "crypto/dsa": {
+        "GenerateParameters": ("DSA", "key_generation"),
+        "GenerateKey": ("DSA", "key_generation"),
+        "Sign": ("DSA", "sign"),
+        "Verify": ("DSA", "verify"),
+    },
     "crypto/elliptic": {"GenerateKey": ("EC", "key_generation")},
 }
 _GO_CURVES = {"P224", "P256", "P384", "P521", "X25519"}
@@ -107,6 +113,20 @@ def _go_call(node: Node, imports: dict[str, str]) -> Detection | None:
             if args:
                 metadata = curve_metadata(_go_curve(args[0], imports, "crypto/elliptic"))
         return Detection(package, algorithm, operation, metadata)
+    if package == "crypto/ecdh" and method in _GO_CURVES:
+        parent = node.parent
+        grandparent = parent.parent if parent is not None else None
+        if (
+            parent is not None
+            and parent.type == "selector_expression"
+            and parent.child_by_field_name("operand") == node
+            and grandparent is not None
+            and grandparent.type == "call_expression"
+            and node_text(parent.child_by_field_name("field"))
+            in {"GenerateKey", "NewPrivateKey", "NewPublicKey"}
+        ):
+            return None
+        return Detection("crypto/ecdh", "ECDH", "configure_curve", curve_metadata(method))
     if function is None or function.type != "selector_expression":
         return None
     receiver = function.child_by_field_name("operand")

@@ -15,6 +15,7 @@ _JAVA_APIS = {
     "Signature": ("java.security", "construct"),
     "KeyPairGenerator": ("java.security", "key_generation"),
     "KeyAgreement": ("javax.crypto", "key_agreement"),
+    "SecretKeyFactory": ("javax.crypto", "key_derivation"),
     "SSLContext": ("javax.net.ssl", "protocol_version"),
 }
 _JAVA_TYPES = {api: package for api, (package, _) in _JAVA_APIS.items()}
@@ -80,6 +81,10 @@ def _java_algorithm(api: str, value: str) -> str | None:
         return match.group(1) if match else None
     if api == "KeyAgreement":
         return "ECDH" if value.upper() in {"ECDH", "XDH", "X25519", "X448"} else None
+    if api == "SecretKeyFactory":
+        if re.fullmatch(r"PBKDF2WITHHMAC(?:SHA-?(?:1|224|256|384|512))", value.upper()):
+            return "PBKDF2"
+        return None
     if value.upper() == "RSASSA-PSS":
         return "RSA"
     algorithm = normalize_algorithm(value)

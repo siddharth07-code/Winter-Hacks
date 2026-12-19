@@ -3,8 +3,14 @@ from __future__ import annotations
 import ast
 
 from .discovery import Detection, curve_metadata, tls_detection
+from .rules import normalize_algorithm
 
 _EC = "cryptography.hazmat.primitives.asymmetric.ec"
+_HASHLIB_HASHES = {"MD5", "SHA1", "SHA224", "SHA256", "SHA384", "SHA512"}
+_TRIPLE_DES_ALGORITHMS = {
+    "cryptography.hazmat.primitives.ciphers.algorithms.TripleDES",
+    "cryptography.hazmat.decrepit.ciphers.algorithms.TripleDES",
+}
 _PYCRYPTO_ECC = {"Crypto.PublicKey.ECC", "Cryptodome.PublicKey.ECC"}
 _XDH_KEYS = {
     f"cryptography.hazmat.primitives.asymmetric.{curve}.{curve.upper()}PrivateKey": curve
@@ -93,6 +99,14 @@ class PythonDiscovery(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         name = self._resolve(node.func)
         module, _, method = name.rpartition(".")
+        if name == "hashlib.new":
+            arg = _argument(node, 0, "name")
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                normalized = normalize_algorithm(arg.value)
+                if normalized in _HASHLIB_HASHES:
+                    self.detections.append((node, Detection("hashlib", normalized, "digest")))
+        if name in _TRIPLE_DES_ALGORITHMS:
+            self.detections.append((node, Detection(module, "3DES", "construct")))
         if name == "ssl.SSLContext":
             protocol = self._resolve(_argument(node, 0, "protocol"))
             if protocol.startswith("ssl.PROTOCOL_"):

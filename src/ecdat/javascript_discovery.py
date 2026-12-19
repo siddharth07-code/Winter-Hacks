@@ -191,3 +191,25 @@ def javascript_detections(node: Node, imports: dict[str, str]) -> Iterator[Detec
         yield Detection("webcrypto", algorithm, method, evidence=algorithm)
     if method in {"deriveBits", "deriveKey"} and algorithm in {"ECDH", "X25519", "X448"}:
         yield Detection("webcrypto", "ECDH", "key_agreement", curve_metadata(algorithm), algorithm)
+    if algorithm in {"RSASSA-PKCS1-V1_5", "RSA-PSS"}:
+        if method == "generateKey":
+            metadata = _webcrypto_rsa_metadata(options)
+            yield Detection("webcrypto", "RSA", "key_generation", metadata, algorithm)
+        elif method in {"sign", "verify"}:
+            yield Detection("webcrypto", "RSA", method, evidence=algorithm)
+    if algorithm == "RSA-OAEP":
+        if method == "generateKey":
+            metadata = _webcrypto_rsa_metadata(options)
+            yield Detection("webcrypto", "RSA", "key_generation", metadata, algorithm)
+        elif method in {"encrypt", "decrypt", "wrapKey", "unwrapKey"}:
+            yield Detection("webcrypto", "RSA", method, evidence=algorithm)
+
+
+def _webcrypto_rsa_metadata(options: dict[str, Node]) -> dict[str, object]:
+    pair = options.get("modulusLength")
+    value_node = pair.child_by_field_name("value") if pair is not None else None
+    if value_node is not None and value_node.type == "number":
+        raw = node_text(value_node)
+        if raw.isdigit() and 0 < int(raw) < 2**16:
+            return {"key_size_bits": int(raw)}
+    return {}

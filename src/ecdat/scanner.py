@@ -17,7 +17,12 @@ from .discovery import Detection
 from .go_discovery import go_detections
 from .ingestion import IGNORED_DIRECTORIES, IngestionLimits, prepare_repository
 from .java_discovery import java_detections
-from .javascript_discovery import javascript_detections, javascript_imports
+from .javascript_discovery import (
+    _WEBCRYPTO,
+    _receiver,
+    javascript_detections,
+    javascript_imports,
+)
 from .models import CryptoFinding, ScanReport
 from .python_discovery import PythonDiscovery, dotted_name
 from .rules import AlgorithmProfile, normalize_algorithm, profile_for
@@ -221,18 +226,44 @@ def scan_javascript(source: str, relative_file: str, suffix: str) -> list[Crypto
         )
         if callee is None:
             continue
-        function = node_text(callee)
-        if callee.type == "member_expression":
-            if "(" in node_text(callee.child_by_field_name("object")):
+        resolved_lib, _, resolved_method = _receiver(callee, imports).rpartition(".")
+        if callee.type == "identifier":
+            binding = imports.get(node_text(callee))
+            if resolved_method in {
+                "createHash",
+                "createHmac",
+                "createCipheriv",
+                "generateKeyPairSync",
+            }:
+                if binding is not None and resolved_lib != "node:crypto":
+                    continue
+                library = "node:crypto"
+                function = resolved_method
+            else:
                 continue
-            function = node_text(callee.child_by_field_name("property"))
+        elif resolved_method in {
+            "createHash",
+            "createHmac",
+            "createCipheriv",
+            "generateKeyPairSync",
+        }:
+            if resolved_lib != "node:crypto":
+                continue
+            library = "node:crypto"
+            function = resolved_method
+        elif resolved_method == "digest":
+            if resolved_lib not in _WEBCRYPTO and resolved_lib != "node:crypto.webcrypto.subtle":
+                continue
+            library = "webcrypto"
+            function = resolved_method
+        else:
+            continue
         operation = _JS_CALL_OPERATIONS.get(function)
         if operation is None:
             continue
         args = named_children(node.child_by_field_name("arguments"))
         algorithm = string_literal(args[0]) if args else None
         if algorithm and normalize_algorithm(algorithm) not in _NEW_ASSETS:
-            library = "node:crypto" if "crypto" in source else "webcrypto"
             metadata = {"source_operation": function} if operation == "hash" else {}
             detected = Detection(library, algorithm, operation, metadata)
             if finding := _syntax_finding(node, relative_file, language, detected):
