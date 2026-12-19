@@ -556,4 +556,5 @@ Contributions are welcome through GitHub issues and pull requests targeting `mai
 
 Do not commit `.env` files, private keys, tokens, or real repository archives containing secrets.
 
-This repository does not currently include a `LICENSE`, `CONTRIBUTING.md`, or `SECURITY.md` file. Contact the repository maintainers via GitHub before redistributing or deploying derived builds.
+Qyphra is licensed under the [Apache License 2.0](LICENSE) (`Apache-2.0`).
+Third-party dependencies and assets retain their respective licenses and notices.

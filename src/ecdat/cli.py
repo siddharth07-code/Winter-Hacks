@@ -9,6 +9,7 @@ from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any
 
+from ._version import __version__
 from .assessment import assess_path, assess_report
 from .cbom import build_cbom, generate_cbom
 from .dependencies import discover_dependencies
@@ -23,9 +24,9 @@ _ALL_BUNDLE_FILES = ("findings.json", "assessment.json", "graph.json", "cbom.jso
 
 def _cli_version() -> str:
     try:
-        return package_version("ecdat")
+        return package_version("qyphra")
     except PackageNotFoundError:
-        return "0.1.0"
+        return __version__
 
 
 class _Progress:

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from ._version import __version__
 from .dependencies import DeclaredDependency, discover_dependencies
 from .ingestion import prepare_repository
 from .models import CryptoFinding, Primitive, ScanReport
@@ -167,7 +168,7 @@ def build_cbom(
                 "bom-ref": root_ref,
             },
             "properties": [
-                {"name": "ecdat:scanner-version", "value": "0.1.0"},
+                {"name": "ecdat:scanner-version", "value": __version__},
                 {"name": "ecdat:scanned-files", "value": str(report.scanned_files)},
                 {"name": "ecdat:findings", "value": str(len(report.findings))},
             ],

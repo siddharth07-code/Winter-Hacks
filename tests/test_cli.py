@@ -33,9 +33,9 @@ def repository(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
     return folder
 
 
-def test_installed_distribution_keeps_legacy_name_and_registers_both_commands() -> None:
-    package = distribution("ecdat")
-    assert package.metadata["Name"] == "ecdat"
+def test_installed_qyphra_distribution_registers_both_commands() -> None:
+    package = distribution("qyphra")
+    assert package.metadata["Name"] == "qyphra"
     assert "Qyphra" in package.metadata["Summary"]
     commands = {entry.name for entry in package.entry_points if entry.group == "console_scripts"}
     assert {"qyphra", "ecdat"} <= commands
@@ -142,7 +142,7 @@ def _make_rsa_cert_repo(path: Path) -> Path:
 def test_version_flag(name: str) -> None:
     result = _run_cli(name, "--version")
     assert result.returncode == 0
-    assert result.stdout.strip() == f"{name} 0.1.0"
+    assert result.stdout.strip() == f"{name} {distribution('qyphra').version}"
     assert result.stderr == ""
 
 

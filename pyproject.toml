@@ -3,10 +3,12 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "ecdat"
-version = "0.1.0"
+name = "qyphra"
+dynamic = ["version"]
 description = "Qyphra. Agentic cryptographic intelligence and post-quantum migration planning platform."
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
   "anyio>=4.9,<5",
@@ -39,8 +41,15 @@ dev = [
 qyphra = "ecdat.cli:main"
 ecdat = "ecdat.cli:legacy_main"
 
+[tool.hatch.version]
+path = "src/ecdat/_version.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/ecdat/*.py", "/LICENSE", "/README.md", "/pyproject.toml"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/ecdat"]
+include = ["/src/ecdat/*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
