@@ -56,7 +56,7 @@ export default function Landing() {
         <div className={`shell ${styles.exploreCopy}`} data-copy="">
           <h2 id="explore-title">Start with<br />your source.</h2>
           <p className={styles.chapterDescription}>Upload a repository ZIP to build your cryptographic inventory.</p>
-          <OrbitalCta href="/workspace" label="Open workspace" />
+          <OrbitalCta href="/workspace" label="Open workspace" satin />
         </div>
       </section>
     </Experience>

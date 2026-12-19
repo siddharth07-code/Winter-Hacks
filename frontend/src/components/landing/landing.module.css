@@ -173,8 +173,11 @@
 .orbitalInscription { text-shadow: 0 1px 0 #fff5d49c; }
 .orbitalArrow { flex: none; color: inherit; filter: drop-shadow(0 1px 0 #fff5d49c); }
 
-.heroActions .satinLink { border-radius: 13px; }
+.satinLink { border-radius: 13px; }
 .satinLink .orbitalCapsule {
+  padding-inline: 20px;
+  border-radius: 13px;
+  font-weight: 600;
   color: #241b13;
   box-shadow: inset 0 1px 0 #fff2d1a8, inset 0 -1px 0 #8c6c4c73, 0 2px 6px #05080669;
 }
@@ -192,7 +195,7 @@
 .satinLink .orbitalArrow { filter: none; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .hero:not([inert]) .satinLink .orbitalCapsule::after {
+  :is(.hero, .explore):not([inert]) .satinLink .orbitalCapsule::after {
     animation: satinReflection 6.8s ease-in-out infinite alternate;
   }
 }

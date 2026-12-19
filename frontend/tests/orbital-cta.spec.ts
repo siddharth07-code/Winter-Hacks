@@ -112,7 +112,7 @@ test("orbital CTA responds to input and keeps both workspace destinations", asyn
   }
   const handoff = page.getByRole("link", { name: "Open workspace" });
   await expect(handoff).toBeVisible();
-  await expect(handoff.locator("linearGradient")).toHaveAttribute("x2", "136");
+  await expect(handoff.locator("linearGradient")).toHaveAttribute("x2", "124");
   if (isMobile) await handoff.tap();
   else await handoff.click();
   await expect(page).toHaveURL(/\/workspace$/);
