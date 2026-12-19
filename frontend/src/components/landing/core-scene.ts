@@ -8,6 +8,7 @@ import { createFragmentAtlas, sampleWordmark } from "./core-type";
 
 const desktopCount = 24_800;
 const mobileCount = 8_800;
+const vortexRadiansPerSecond = .17;
 // A steady 30 Hz callback cadence is supported. Leave room for scheduler jitter.
 const slowFrameThreshold = 1000 / 30 + 4;
 
@@ -92,7 +93,7 @@ export function createCore(
   let wordMask: Texture = new DataTexture(new Uint8Array(4), 1, 1);
   wordMask.needsUpdate = true;
   const uniforms = {
-    uStage: { value: 0 }, uDive: { value: 0 }, uTime: { value: 0 }, uDpr: { value: 1 },
+    uStage: { value: 0 }, uDive: { value: 0 }, uTime: { value: 0 }, uOrbitPhase: { value: 0 }, uDpr: { value: 1 },
     uAspect: { value: 1 }, uPointer: { value: new Vector2(0, 0) }, uForce: { value: 0 },
     uTitleIntro: { value: 0 }, uHasWord: { value: 0 }, uAtlas: { value: atlas },
     uWordMask: { value: wordMask }, uWordRect: { value: new Vector4(0, 0, 1, 1) },
@@ -227,10 +228,13 @@ export function createCore(
       resize();
     }
 
-    const dt = lastRender ? Math.min(now - lastRender, 50) / 1000 : .016;
+    const elapsed = lastRender ? (now - lastRender) / 1000 : 0;
+    const dt = lastRender ? Math.min(elapsed, .05) : .016;
     lastRender = now;
     const weight = 1 - Math.exp(-dt * 9);
     time += dt;
+    // Keep the rotation independent of the render throttle and the radial drift clock.
+    uniforms.uOrbitPhase.value = (uniforms.uOrbitPhase.value + elapsed * vortexRadiansPerSecond) % tau;
     force += (targetForce - force) * weight;
     if (force < .003) force = 0;
     uniforms.uPointer.value.lerp(target, weight);

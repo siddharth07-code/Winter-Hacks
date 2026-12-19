@@ -57,6 +57,7 @@ export const vertexShader = /* glsl */ `
   ${wordmarkField}
   uniform float uDive;
   uniform float uTime;
+  uniform float uOrbitPhase;
   uniform float uDpr;
   varying float vSeed;
   varying float vDepth;
@@ -76,7 +77,7 @@ export const vertexShader = /* glsl */ `
   vec3 horizon(vec3 orbit, float seed, out float fade, out float gold, out float sink) {
     float stream = fract(orbit.y - uTime * (.034 + .021 * seed) + 1.);
     float radius = 1.12 + mix(3.53, 1.36, step(.82, seed)) * pow(stream, 1.41);
-    float phase = orbit.x + uTime * (.31 * pow(radius, -1.5) + .055) + 1.4 / (radius + .35);
+    float phase = orbit.x + uOrbitPhase + 1.4 / (radius + .35);
     vec2 orbitDirection = vec2(cos(phase), sin(phase));
     float rear = smoothstep(.01, .98, orbitDirection.y);
     float front = smoothstep(.10, .97, -orbitDirection.y);
