@@ -122,7 +122,10 @@ export function createCore(
   const target = new Vector2();
   const trails = glyphs.map(() => new Vector2());
   let frame = 0;
-  let visible = false;
+  const initialRect = stage.getBoundingClientRect();
+  let visible = initialRect.width > 0 && initialRect.height > 0
+    && initialRect.bottom > 0 && initialRect.top < window.innerHeight
+    && initialRect.right > 0 && initialRect.left < window.innerWidth;
   let lost = false;
   let suspended = false;
   let width = 0;
@@ -134,13 +137,15 @@ export function createCore(
   let activeUntil = 0;
   let time = 0;
   let touchTimer = 0;
+  let warmupTimer = 0;
   let slowFrames = 0;
   let degraded = false;
   let ready = false;
   let showingTrail = false;
   let disposed = false;
-  let fontsReady = false;
+  let fontsReady = document.fonts.status === "loaded";
   let wordLayout = "";
+  let warmedShaders = false;
 
   function updateWordmark() {
     if (!fontsReady || !width || !height || !wordmark || disposed) return;
@@ -190,7 +195,21 @@ export function createCore(
     uniforms.uDpr.value = dpr;
     stage.dataset.particles = String(count);
     updateWordmark();
-    requestFrame();
+    if (!ready) wake();
+    else requestFrame();
+  }
+
+  function warmShaders() {
+    if (warmedShaders || disposed || lost || suspended) return;
+    warmedShaders = true;
+    const prevEdges = edges.visible;
+    const prevTitle = title.visible;
+    edges.visible = true;
+    title.visible = true;
+    const pending = renderer.compileAsync(scene, camera);
+    edges.visible = prevEdges;
+    title.visible = prevTitle;
+    void pending.catch(() => {});
   }
 
   function requestFrame() {
@@ -215,13 +234,13 @@ export function createCore(
     const since = lastTick ? now - lastTick : 16;
     lastTick = now;
     const moving = now < activeUntil || Math.abs(force - targetForce) > .003 || (!coarse.matches && (state.stage < .5 || state.stage > 3.98));
-    const interval = coarse.matches || degraded ? (moving ? 30 : 46) : moving ? 15 : 30;
+    const interval = coarse.matches || degraded ? (moving ? 30 : 46) : moving ? 14 : 30;
     if (lastRender && now - lastRender < interval) {
       requestFrame();
       return;
     }
 
-    if (!degraded && lastRender && since > slowFrameThreshold) slowFrames++;
+    if (ready && !degraded && lastRender && since > slowFrameThreshold) slowFrames++;
     else slowFrames = Math.max(0, slowFrames - 1);
     if (slowFrames >= 18) {
       degraded = true;
@@ -234,7 +253,7 @@ export function createCore(
     const weight = 1 - Math.exp(-dt * 9);
     time += dt;
     // Keep the rotation independent of the render throttle and the radial drift clock.
-    uniforms.uOrbitPhase.value = (uniforms.uOrbitPhase.value + elapsed * vortexRadiansPerSecond) % tau;
+    uniforms.uOrbitPhase.value = (uniforms.uOrbitPhase.value + Math.min(elapsed, .2) * vortexRadiansPerSecond) % tau;
     force += (targetForce - force) * weight;
     if (force < .003) force = 0;
     uniforms.uPointer.value.lerp(target, weight);
@@ -264,6 +283,12 @@ export function createCore(
     if (!ready && !lost) {
       ready = true;
       stage.dataset.scene = "webgl";
+      if (!warmedShaders && !warmupTimer) {
+        warmupTimer = window.setTimeout(() => {
+          warmupTimer = 0;
+          warmShaders();
+        }, 0);
+      }
     }
     if (!lost && uniforms.uHasWord.value && stage.dataset.wordmark !== "particles") {
       const heading = wordmark?.parentElement;
@@ -312,9 +337,12 @@ export function createCore(
   const contextLoss = (event: Event) => {
     event.preventDefault();
     stop();
+    window.clearTimeout(warmupTimer);
+    warmupTimer = 0;
     lost = true;
     ready = false;
-    delete stage.dataset.scene;
+    warmedShaders = false;
+    stage.dataset.scene = "fallback";
     delete stage.dataset.wordmark;
   };
   const contextRestore = () => {
@@ -326,10 +354,19 @@ export function createCore(
 
   observe.observe(stage);
   size.observe(stage);
-  void document.fonts.ready.then(() => {
-    fontsReady = true;
-    updateWordmark();
-  });
+  if (!fontsReady) {
+    const onFontsReady = () => {
+      if (disposed || fontsReady) return;
+      fontsReady = true;
+      updateWordmark();
+    };
+    const wordFont = wordmark ? getComputedStyle(wordmark) : null;
+    if (wordFont) {
+      void document.fonts.load(`${wordFont.fontWeight} ${wordFont.fontSize} ${wordFont.fontFamily}`, wordmark?.textContent || "Qyphra")
+        .then(onFontsReady, onFontsReady);
+    }
+    void document.fonts.ready.then(onFontsReady);
+  }
   document.addEventListener("visibilitychange", visibility);
   document.addEventListener("pointermove", move, { passive: true });
   document.addEventListener("pointerdown", move, { passive: true });
@@ -346,6 +383,8 @@ export function createCore(
       if (value) {
         stop();
         window.clearTimeout(touchTimer);
+        window.clearTimeout(warmupTimer);
+        warmupTimer = 0;
         targetForce = force = 0;
         ready = false;
         delete stage.dataset.scene;
@@ -357,6 +396,8 @@ export function createCore(
       disposed = true;
       stop();
       window.clearTimeout(touchTimer);
+      window.clearTimeout(warmupTimer);
+      warmupTimer = 0;
       observe.disconnect();
       size.disconnect();
       document.removeEventListener("visibilitychange", visibility);

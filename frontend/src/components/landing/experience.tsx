@@ -14,6 +14,23 @@ const shots = [
 const sceneSeconds = 3.55;
 const rimCrossing = .57;
 
+type CoreModule = typeof import("./core-scene");
+let coreModulePromise: Promise<CoreModule> | undefined;
+
+function loadCore(): Promise<CoreModule> {
+  if (!coreModulePromise) {
+    coreModulePromise = import("./core-scene").catch((error) => {
+      coreModulePromise = undefined;
+      throw error;
+    });
+  }
+  return coreModulePromise;
+}
+
+if (typeof window !== "undefined" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  void loadCore().catch(() => {});
+}
+
 function approachRim(progress: number) {
   // Carry a small forward drift before the steeper final approach.
   return progress * (.12 + .88 * progress ** 3);
@@ -169,7 +186,7 @@ export function Experience({ children }: { children: ReactNode }) {
         sync();
         return;
       }
-      void import("./core-scene").then(({ createCore }) => {
+      void loadCore().then(({ createCore }) => {
         if (generation !== request || !surface || !display) return;
         simulation = createCore(surface, display, glyphs, wordmark, (fallbackVisible) => {
           if (!simulation) return;
@@ -186,11 +203,14 @@ export function Experience({ children }: { children: ReactNode }) {
             onUpdate: () => simulation?.wake(),
           });
         });
-        if (!simulation) delete display.dataset.wordmark;
+        if (!simulation) {
+          display.dataset.scene = "fallback";
+          delete display.dataset.wordmark;
+        }
         sync();
       }).catch(() => {
         if (!display) return;
-        delete display.dataset.scene;
+        display.dataset.scene = "fallback";
         delete display.dataset.wordmark;
       });
     }
@@ -295,7 +315,7 @@ export function Experience({ children }: { children: ReactNode }) {
   return (
     <div ref={root} className={styles.landing} role="region" aria-label="The cryptographic core" aria-describedby="conceptual-scene"
       onPointerDown={startSwipe} onPointerUp={finishSwipe} onPointerCancel={() => { touch.current = null; }}>
-      <div ref={stage} className={styles.stage} data-core-stage="" data-beat="core" data-wordmark="pending" aria-hidden="true">
+      <div ref={stage} className={styles.stage} data-core-stage="" data-beat="core" data-scene="pending" data-wordmark="pending" aria-hidden="true">
         <canvas ref={canvas} />
         {["0x7F", "A3", "⊕", "0B"].map((glyph) => <span key={glyph} className={styles.glyph} data-glyph="">{glyph}</span>)}
       </div>

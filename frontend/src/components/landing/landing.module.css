@@ -32,6 +32,7 @@
 .stage[data-wordmark="particles"] + .story .title { opacity: 0; }
 
 @media (prefers-reduced-motion: no-preference) {
+  .stage[data-scene="pending"] + .story .poster { opacity: 0; }
   .stage[data-wordmark="pending"] + .story .title {
     animation: awaitWordmark .3s ease-out 1.35s both;
   }

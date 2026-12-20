@@ -47,10 +47,11 @@ export function sampleWordmark(
   const padding = Math.max(4, Number.parseFloat(style.fontSize) * .09);
   const logicalWidth = box.width + padding * 2;
   const logicalHeight = box.height + padding * 2;
-  const resolution = Math.min(1.7, 1250 / logicalWidth);
+  // Cap mask resolution so getImageData and texture upload stay fast on large hero displays.
+  const resolution = Math.min(1.15, 760 / logicalWidth);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.ceil(logicalWidth * resolution);
-  canvas.height = Math.ceil(logicalHeight * resolution);
+  canvas.width = Math.max(1, Math.ceil(logicalWidth * resolution));
+  canvas.height = Math.max(1, Math.ceil(logicalHeight * resolution));
   const ink = canvas.getContext("2d", { willReadFrequently: true });
   if (!ink) return null;
 
