@@ -100,17 +100,18 @@ test("removes a missing scan from history and suppresses further automatic reque
     }
   }, id);
   await page.goto(`/workspace/scans/${id}`);
-  await expect(page.getByRole("heading", { name: "Scan expired or unavailable" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scan unavailable" })).toBeVisible();
+  await expect(page.getByText("This scan is no longer available. Start a new scan to generate a fresh report.")).toBeVisible();
   await focusAndReconnect(page);
   await page.getByRole("link", { name: "Repository scans" }).click();
   await expect(page.getByText("No scans in this session.")).toBeVisible();
   await focusAndReconnect(page);
   await page.goBack();
-  await expect(page.getByRole("heading", { name: "Scan expired or unavailable" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scan unavailable" })).toBeVisible();
   await focusAndReconnect(page);
   expect(counts.status).toBe(1);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Scan expired or unavailable" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scan unavailable" })).toBeVisible();
   expect(counts.status).toBe(1);
 });
 
@@ -154,7 +155,7 @@ test("retires a cached completed scan when an uncached report confirms expiry", 
     json: { error: { code: "scan_not_found", message: "The scan does not exist or has expired." } },
   }));
   await page.getByRole("navigation", { name: "Scan reports" }).getByRole("link", { name: "Findings" }).click();
-  await expect(page.getByRole("heading", { name: "Scan expired or unavailable" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scan unavailable" })).toBeVisible();
   await page.getByRole("link", { name: "Repository scans" }).click();
   await expect(page.getByText("No scans in this session.")).toBeVisible();
   expect(counts.status).toBe(1);

@@ -54,7 +54,7 @@ sys.stdout.buffer.write(archive.getvalue())
   await page.goto("/workspace");
   await expect(page.getByText("No scans in this session.")).toBeVisible();
   await page.goto(findingsUrl);
-  await expect(page.getByRole("heading", { name: "Scan expired or unavailable" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scan unavailable" })).toBeVisible();
   await expect(page.getByText("private-source.py:2:1", { exact: true })).toHaveCount(0);
 });
 

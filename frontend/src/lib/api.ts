@@ -13,7 +13,7 @@ export type JobState = components["schemas"]["JobState"];
 const baseUrl = process.env.NEXT_PUBLIC_QYPHRA_API_URL || "http://127.0.0.1:8000";
 const client = createClient<paths>({ baseUrl, cache: "no-store", credentials: "omit" });
 const uploadPath = "/api/v1/scans" satisfies keyof paths;
-const uploadUnavailable = "Could not reach the Qyphra upload API. Check the local API URL and allowed frontend origin.";
+const uploadUnavailable = "Could not connect to Qyphra to upload your ZIP. Check your connection and try again.";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {
@@ -55,7 +55,7 @@ async function read<T>(request: Promise<{ data?: T; error?: unknown; response: R
     result = await request;
   } catch (error) {
     if (error instanceof ApiError || (error instanceof Error && error.name === "AbortError")) throw error;
-    throw new ApiError("Could not reach the Qyphra API. Check that the local server is running.", 0);
+    throw new ApiError("Could not connect to Qyphra. Check your connection and try again.", 0);
   }
   if (result.response.ok && result.data !== undefined) return result.data;
   const detail = result.error as Partial<components["schemas"]["ErrorResponse"]> | undefined;
@@ -70,7 +70,7 @@ async function sendVoid(
     result = await request;
   } catch (error) {
     if (error instanceof ApiError || (error instanceof Error && error.name === "AbortError")) throw error;
-    throw new ApiError("Could not reach the Qyphra API. Check that the local server is running.", 0);
+    throw new ApiError("Could not connect to Qyphra. Check your connection and try again.", 0);
   }
   if (result.response.ok) return;
   const detail = result.error as Partial<components["schemas"]["ErrorResponse"]> | undefined;
@@ -95,9 +95,9 @@ async function submit(
   const access = await accessToken();
   if (!access || !subject || authSubject() !== subject) throw authRequired();
   const errors: Record<number, string> = {
-    403: "This frontend origin is blocked. Check QYPHRA_API_CORS_ORIGINS on the API server.",
-    404: "The ZIP upload endpoint is unavailable. Check that the configured URL points to the Qyphra API.",
-    408: "The upload timed out. Try a smaller ZIP or increase the local API upload timeout.",
+    403: "Qyphra blocked this upload request. Contact support if the problem continues.",
+    404: "ZIP uploads are currently unavailable. Try again later.",
+    408: "The upload timed out. Try again with a smaller ZIP.",
     409: "This upload key was already used for a different archive. Select the archive and retry.",
     413: "The ZIP exceeds the API upload limit. Remove generated files or split the repository.",
     429: "The scan queue is full. Wait for an active scan to finish, then retry.",

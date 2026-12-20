@@ -403,7 +403,7 @@ function RepositoryIntake() {
       {validation && <p className="field-error" id="archive-error" role="alert">{validation}</p>}
       {limits.isError && !limits.data && <Notice title="Could not load upload limits" tone="error"
         action={<button type="button" className="button button-secondary" onClick={() => void limits.refetch()}>Retry connection</button>}>
-        Check that the Qyphra API is running at the configured URL and allows this frontend origin.
+        {errorMessage(limits.error)}
       </Notice>}
       {upload.isError && <Notice title="Upload failed" tone="error">{errorMessage(upload.error)}</Notice>}
       {(upload.isPending || upload.isSuccess) && <div className="upload-progress">

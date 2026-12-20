@@ -30,7 +30,7 @@ function LoadingReport<T>({ query, children }: { query: UseQueryResult<T>; child
   if (query.isError) {
     const expired = query.error instanceof ApiError && query.error.status === 404;
     const unavailable = query.error instanceof ApiError && query.error.status === 409;
-    return <Notice title={expired ? "Scan expired" : unavailable ? "Report unavailable" : "Could not load report"}
+    return <Notice title={expired ? "Scan unavailable" : unavailable ? "Report unavailable" : "Could not load report"}
       tone="error" action={!expired && <button className="button button-secondary" onClick={() => void query.refetch({ cancelRefetch: false })}>Retry report</button>}>
       {errorMessage(query.error)}
     </Notice>;

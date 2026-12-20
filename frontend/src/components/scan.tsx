@@ -108,9 +108,9 @@ export function Scan({ id, view }: { id: string; view: ReportView | "overview" }
       </header>
       {!valid ? <Notice title="Invalid scan ID" tone="error" action={<NewScanLink />}>Open a scan using the complete UUID.</Notice> :
         isExpired || job.isError ? (
-          <Notice title={isExpired ? "Scan expired or unavailable" : "Could not load scan"} tone="error"
+          <Notice title={isExpired ? "Scan unavailable" : "Could not load scan"} tone="error"
             action={isExpired ? <NewScanLink /> : <button className="button button-secondary" onClick={() => void job.refetch({ cancelRefetch: false })}>Retry status</button>}>
-            {isExpired ? "The local API may have restarted or evicted this scan. Submit the archive again to regenerate its reports." : errorMessage(job.error)}
+            {isExpired ? "This scan is no longer available. Start a new scan to generate a fresh report." : errorMessage(job.error)}
           </Notice>
         ) : !data ? <p className="loading-state" role="status">Loading scan status…</p> : <>
           <nav className="report-nav" aria-label="Scan reports">

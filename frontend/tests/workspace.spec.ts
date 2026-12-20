@@ -504,7 +504,7 @@ test("partial reports, failed archives, and unknown scan IDs", async ({ page }) 
   await expect(page.getByRole("alert").filter({ hasText: "Enter the complete scan UUID." })).toBeVisible();
   await page.getByLabel("Scan ID").fill(randomUUID());
   await page.getByRole("button", { name: "Open scan" }).click();
-  await expect(page.getByRole("heading", { name: "Scan expired or unavailable" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scan unavailable" })).toBeVisible();
 });
 
 test("keeps report data scoped to the active scan and renders non-crypto empty states", async ({ page }) => {
