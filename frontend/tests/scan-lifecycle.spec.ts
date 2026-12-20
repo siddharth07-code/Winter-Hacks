@@ -9,6 +9,27 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 
 test.beforeEach(async ({ page }) => signInFixture(page));
 
+test("keeps the signed-in session when navigating between workspace pages", async ({ page }) => {
+  await page.goto("/workspace");
+  const navigation = page.getByRole("navigation", { name: "Workspace navigation" });
+  await expect(navigation.getByRole("button", { name: "Sign out" })).toBeVisible();
+
+  const restarts: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.resourceType() === "document" || path === "/api/auth/session") restarts.push(path);
+  });
+
+  for (let visit = 0; visit < 2; visit++) {
+    await navigation.getByRole("link", { name: "New scan" }).click();
+    await expect(page.getByRole("heading", { name: "New scan", exact: true })).toBeVisible();
+    await navigation.getByRole("link", { name: "Repository scans" }).click();
+    await expect(page.getByRole("heading", { name: "Dependency Explorer", exact: true })).toBeVisible();
+  }
+
+  expect(restarts).toEqual([]);
+});
+
 async function completeScan(request: APIRequestContext) {
   const archive = execFileSync("uv", ["run", "--locked", "python", "-c", `
 import io, sys, zipfile
