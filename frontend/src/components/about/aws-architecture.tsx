@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
+import { Archive, ChartLine, Database, Fingerprint, KeyRound, ListOrdered, Monitor, Server, ShieldCheck } from "lucide-react";
 import { AWS_SERVICES, LIFECYCLE_STEPS } from "./about-data";
 import styles from "./about.module.css";
 
@@ -40,6 +41,27 @@ const phases = [
   },
 ] as const;
 
+type Endpoint = (typeof phases)[number]["routes"][number][0 | 2];
+const symbols = {
+  "Amplify frontend": Monitor,
+  Browser: Monitor,
+  Cognito: Fingerprint,
+  "EC2 instance role": KeyRound,
+  "IAM permissions": ShieldCheck,
+  "FastAPI on EC2": Server,
+  "EC2 worker": Server,
+  "EC2 services": Server,
+  "Private S3": Archive,
+  DynamoDB: Database,
+  SQS: ListOrdered,
+  CloudWatch: ChartLine,
+};
+
+function EndpointLabel({ name }: { name: Endpoint }) {
+  const Symbol = symbols[name];
+  return <><Symbol aria-hidden="true" strokeWidth={1.35} />{name}</>;
+}
+
 export function AwsArchitecture() {
   const [index, setIndex] = useState(0);
   const flow = useRef<HTMLDivElement>(null);
@@ -51,6 +73,9 @@ export function AwsArchitecture() {
     media.add("(prefers-reduced-motion: no-preference)", () => {
       gsap.fromTo("[data-flow-stroke]", { strokeDasharray: 1, strokeDashoffset: 1 }, {
         strokeDashoffset: 0, duration: .62, stagger: .13, ease: "power2.out",
+      });
+      gsap.from("[data-destination] svg", {
+        opacity: .35, duration: .32, delay: .38, stagger: .13, ease: "power1.out",
       });
     }, flow);
     return () => media.revert();
@@ -70,23 +95,25 @@ export function AwsArchitecture() {
           ))}
         </div>
         <div className={styles.flow} ref={flow} aria-live="polite">
-          <h3 className={styles.flowTitle}>{step.title}</h3>
+          <div className={styles.flowDescription}>
+            <h3 className={styles.flowTitle}>{step.title}</h3>
+            <p className={styles.flowSummary}>{step.summary}</p>
+            {phase.step === "persist" && <p className={styles.flowSummary}>The worker acknowledges the SQS message after terminal state is committed. Staged archive versions are cleaned up separately, with retry handling for failures.</p>}
+          </div>
           <ul className={styles.flowRoutes} key={phase.step}>
             {phase.routes.map(([from, label, to]) => (
               <li key={label} className={styles.flowRoute}>
-                <span className={styles.flowOrigin}>{from}</span>
+                <span className={styles.flowOrigin}><EndpointLabel name={from} /></span>
                 <span className={styles.flowEdge}>
-                  {label}
+                  <span>{label}</span>
                   <svg viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden="true">
-                    <path d="M0 7H198M192 2L198 7L192 12" pathLength="1" data-flow-stroke="" />
+                    <path d="M1 7H198M191 1L198 7L191 13" pathLength="1" data-flow-stroke="" />
                   </svg>
                 </span>
-                <span className={styles.flowTarget}>{to}</span>
+                <span className={styles.flowTarget} data-destination=""><EndpointLabel name={to} /></span>
               </li>
             ))}
           </ul>
-          <p className={styles.flowSummary}>{step.summary}</p>
-          {phase.step === "persist" && <p className={styles.flowSummary}>The worker acknowledges the SQS message after terminal state is committed. Staged archive versions are cleaned up separately, with retry handling for failures.</p>}
         </div>
         <div className={styles.serviceRegister}>
           {(["operational", "planned"] as const).map((readiness) => (

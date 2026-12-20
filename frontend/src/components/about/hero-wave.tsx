@@ -4,69 +4,7 @@ import { memo, useEffect, useRef } from "react";
 import gsap from "gsap";
 import styles from "./about.module.css";
 
-const SECTION_COUNT = 29;
-const SAMPLE_COUNT = 88;
 const TAU = Math.PI * 2;
-
-interface SurfaceTables {
-  vValues: Float32Array;
-  uValues: Float32Array;
-  envelopes: Float32Array;
-  sinA: Float32Array;
-  cosA: Float32Array;
-  sinB: Float32Array;
-  cosB: Float32Array;
-}
-
-// Precompute spatial trig terms so animation frames need only phase trig + multiply-adds.
-function createSurfaceTables(): SurfaceTables {
-  const total = SECTION_COUNT * SAMPLE_COUNT;
-  const vValues = new Float32Array(SECTION_COUNT);
-  const uValues = new Float32Array(SAMPLE_COUNT);
-  const envelopes = new Float32Array(SAMPLE_COUNT);
-  const sinA = new Float32Array(total);
-  const cosA = new Float32Array(total);
-  const sinB = new Float32Array(total);
-  const cosB = new Float32Array(total);
-
-  for (let p = 0; p < SAMPLE_COUNT; p++) {
-    const u = p / (SAMPLE_COUNT - 1);
-    uValues[p] = u;
-    const edgeTaper = Math.sin(Math.PI * u);
-    envelopes[p] = Math.pow(edgeTaper, 0.92);
-  }
-
-  for (let s = 0; s < SECTION_COUNT; s++) {
-    const v = s / (SECTION_COUNT - 1);
-    vValues[s] = v;
-    const rowOffset = s * SAMPLE_COUNT;
-    for (let p = 0; p < SAMPLE_COUNT; p++) {
-      const u = uValues[p];
-      const idx = rowOffset + p;
-      const argA = u * 7.5 + v * 3.4;
-      const argB = u * 3.1 - v * 4.8;
-      sinA[idx] = Math.sin(argA);
-      cosA[idx] = Math.cos(argA);
-      sinB[idx] = Math.sin(argB);
-      cosB[idx] = Math.cos(argB);
-    }
-  }
-
-  return { vValues, uValues, envelopes, sinA, cosA, sinB, cosB };
-}
-
-const TABLES = createSurfaceTables();
-
-function parseHexToRgb(hex: string): [number, number, number] {
-  const clean = hex.trim().replace("#", "");
-  if (clean.length === 6) {
-    const num = Number.parseInt(clean, 16);
-    if (!Number.isNaN(num)) {
-      return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
-    }
-  }
-  return [53, 217, 160];
-}
 
 export const HeroWave = memo(function HeroWave() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -77,72 +15,53 @@ export const HeroWave = memo(function HeroWave() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const [r, g, b] = parseHexToRgb(getComputedStyle(canvas).getPropertyValue("--metal") || "#35d9a0");
-    const majorStroke = `rgba(${r}, ${g}, ${b}, 0.84)`;
-    const minorStroke = `rgba(${r}, ${g}, ${b}, 0.34)`;
-
-    // Keep state outside React so viewport resizes and parent updates never reset motion.
-    const state = { phase: 0.7, entrance: 1 };
+    const state = { phase: .8, entrance: 1 };
     let width = 0;
     let height = 0;
     let currentDpr = 0;
     let visible = true;
-
-    const xCoords = new Float32Array(SAMPLE_COUNT);
-    const yCoords = new Float32Array(SAMPLE_COUNT);
+    let satin: CanvasGradient;
 
     const draw = () => {
       if (!width || !height) return;
       ctx.clearRect(0, 0, width, height);
-      ctx.globalAlpha = state.entrance;
+      const { phase, entrance } = state;
+      const span = Math.min(height, width * .87);
+      const lift = .035 * Math.sin(phase);
+      const waist = .565 + .036 * Math.cos(phase);
+      const crest = .45 + lift;
+      const hem = .61 + .018 * Math.sin(phase - .7);
+      const slope = .22 + .026 * Math.sin(phase + .7);
 
-      // Analytically bounded vertical envelope: y in [0.04*H, 0.96*H] prevents clipping.
-      const padX = Math.max(24, width * 0.035);
-      const spanX = width + padX * 2;
-      const baseTop = height * 0.34;
-      const vSpread = height * 0.32;
-      const amp1 = height * 0.165;
-      const amp2 = height * 0.135;
+      ctx.save();
+      ctx.translate(0, (height - span) * .5);
+      ctx.scale(width, span);
 
-      const cosP1 = Math.cos(state.phase);
-      const sinP1 = Math.sin(state.phase);
-      const cosP2 = Math.cos(-state.phase);
-      const sinP2 = Math.sin(-state.phase);
+      // One continuous silhouette keeps the narrow fold free of subpixel stripes.
+      ctx.beginPath();
+      ctx.moveTo(0, .3);
+      ctx.bezierCurveTo(.26, .62 - lift, waist - .18, crest + slope, waist, crest);
+      ctx.bezierCurveTo(waist + .18, crest - slope, .82, .065 - lift, 1, .44);
+      ctx.lineTo(1, .62);
+      ctx.bezierCurveTo(.82, .4 + lift, waist + .18, hem - .17, waist, hem);
+      ctx.bezierCurveTo(waist - .18, hem + .17, .26, .98 - lift, 0, .62);
+      ctx.closePath();
+      ctx.globalAlpha = entrance;
+      ctx.fillStyle = satin;
+      ctx.fill();
 
-      for (let p = 0; p < SAMPLE_COUNT; p++) {
-        xCoords[p] = -padX + TABLES.uValues[p] * spanX;
-      }
-
-      for (let s = 0; s < SECTION_COUNT; s++) {
-        const v = TABLES.vValues[s];
-        const rowOffset = s * SAMPLE_COUNT;
-        const baseline = baseTop + vSpread * v;
-
-        for (let p = 0; p < SAMPLE_COUNT; p++) {
-          const idx = rowOffset + p;
-          const env = TABLES.envelopes[p];
-          const wave1 = TABLES.sinA[idx] * cosP1 + TABLES.cosA[idx] * sinP1;
-          const wave2 = TABLES.sinB[idx] * cosP2 + TABLES.cosB[idx] * sinP2;
-          yCoords[p] = baseline + env * (amp1 * wave1 + amp2 * wave2);
-        }
-
-        ctx.beginPath();
-        ctx.moveTo(xCoords[0], yCoords[0]);
-        for (let p = 1; p < SAMPLE_COUNT - 1; p++) {
-          const midX = (xCoords[p] + xCoords[p + 1]) * 0.5;
-          const midY = (yCoords[p] + yCoords[p + 1]) * 0.5;
-          ctx.quadraticCurveTo(xCoords[p], yCoords[p], midX, midY);
-        }
-        const last = SAMPLE_COUNT - 1;
-        ctx.lineTo(xCoords[last], yCoords[last]);
-
-        const isMajor = s % 7 === 0;
-        ctx.strokeStyle = isMajor ? majorStroke : minorStroke;
-        ctx.lineWidth = isMajor ? 1.05 : 0.72;
-        ctx.stroke();
-      }
-
+      // Light rolls across the fabric perpendicular to the tangent at the waist.
+      const sheen = ctx.createLinearGradient(waist, crest, waist + slope, crest + .18);
+      sheen.addColorStop(0, "#fff1ce00");
+      sheen.addColorStop(.09, "#fff1ce85");
+      sheen.addColorStop(.22, "#ffde9900");
+      sheen.addColorStop(.35, "#241e1980");
+      sheen.addColorStop(.55, "#0c110fd9");
+      ctx.globalCompositeOperation = "source-atop";
       ctx.globalAlpha = 1;
+      ctx.fillStyle = sheen;
+      ctx.fillRect(0, 0, 1, 1);
+      ctx.restore();
     };
 
     const updateSize = () => {
@@ -157,6 +76,14 @@ export const HeroWave = memo(function HeroWave() {
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      satin = ctx.createLinearGradient(0, 0, 1, 0);
+      satin.addColorStop(.14, "#97795400");
+      satin.addColorStop(.36, "#ad875133");
+      satin.addColorStop(.51, "#d8af75a3");
+      satin.addColorStop(.59, "#f6d69fd9");
+      satin.addColorStop(.68, "#c39e6c8c");
+      satin.addColorStop(.81, "#7caa943d");
+      satin.addColorStop(.98, "#567c7000");
       draw();
     };
 
@@ -193,13 +120,18 @@ export const HeroWave = memo(function HeroWave() {
         ease: "power2.out",
       });
 
-      // Exact 2*PI cycle guarantees a mathematically seamless wrap at the loop seam.
+      let lastFrame = -1;
       waveTween = gsap.to(state, {
         phase: state.phase + TAU,
-        duration: 26,
+        duration: 24,
         ease: "none",
         repeat: -1,
-        onUpdate: draw,
+        onUpdate() {
+          const frame = Math.floor(this.totalTime() * 30);
+          if (frame === lastFrame) return;
+          lastFrame = frame;
+          draw();
+        },
       });
 
       syncPlayback();
@@ -215,6 +147,7 @@ export const HeroWave = memo(function HeroWave() {
     // Static fallback when reduced motion is active.
     media.add("(prefers-reduced-motion: reduce)", () => {
       state.entrance = 1;
+      state.phase = .8;
       draw();
     });
 

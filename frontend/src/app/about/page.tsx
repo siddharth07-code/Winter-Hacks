@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AboutNarrative } from "@/components/about/about-narrative";
+import "lenis/dist/lenis.css";
 
 export const metadata: Metadata = {
   title: "About",

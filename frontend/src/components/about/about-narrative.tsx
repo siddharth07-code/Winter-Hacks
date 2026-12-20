@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
+import Lenis from "lenis";
 import { AwsArchitecture } from "./aws-architecture";
 import { HeroWave } from "./hero-wave";
 import {
@@ -35,7 +36,51 @@ export function AboutNarrative() {
     if (!container) return;
 
     const media = gsap.matchMedia();
+    media.add("(prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine)", () => {
+      const lenis = new Lenis({
+        autoRaf: false,
+        lerp: .15,
+        syncTouch: false,
+        smoothKeyboard: false,
+        anchors: false,
+        stopInertiaOnNavigate: true,
+      });
+      const update = (seconds: number) => lenis.raf(seconds * 1000);
+      const unsubscribe = lenis.on("scroll", ScrollTrigger.update);
+      const resetInertia = () => lenis.reset();
+      // Let the browser handle the fragment jump and cancel any pending wheel motion.
+      window.addEventListener("hashchange", resetInertia);
+      gsap.ticker.add(update);
+
+      return () => {
+        gsap.ticker.remove(update);
+        window.removeEventListener("hashchange", resetInertia);
+        unsubscribe();
+        lenis.destroy();
+      };
+    });
+
     media.add("(prefers-reduced-motion: no-preference)", () => {
+      const wave = container.querySelector("canvas");
+      if (wave) {
+        gsap.to(wave, {
+          yPercent: 7, ease: "none",
+          scrollTrigger: { trigger: wave.parentElement, start: "top top", end: "bottom top", scrub: true },
+        });
+      }
+      container.querySelectorAll<HTMLElement>("[data-reveal]").forEach((section) => {
+        gsap.from(section, {
+          y: 16, duration: .72, ease: "power3.out",
+          scrollTrigger: { trigger: section, start: "top 93%", once: true },
+        });
+      });
+      const exposure = container.querySelector("[data-exposure]");
+      if (exposure) {
+        gsap.from(exposure, {
+          strokeDashoffset: 1, duration: 1.1, ease: "power2.out",
+          scrollTrigger: { trigger: exposure, start: "top 90%", once: true },
+        });
+      }
       // Synchronize sticky pipeline showcase with scroll progress across the three editorial beats.
       const beatTriggers = container.querySelectorAll<HTMLElement>("[data-pipeline-beat]");
       beatTriggers.forEach((node, index) => {
@@ -48,7 +93,6 @@ export function AboutNarrative() {
         });
       });
 
-      // Animate the hairline quantum rupture bar across the closing rule.
       const closingRule = container.querySelector<HTMLElement>("[data-closing-rule]");
       if (closingRule) {
         gsap.from(closingRule, {
@@ -92,13 +136,11 @@ export function AboutNarrative() {
   return (
     <div ref={rootRef} className={styles.aboutPage}>
       <section className={styles.heroBand} aria-labelledby="about-hero-title">
-        <div className={styles.shell}>
+        <div className={`${styles.shell} ${styles.heroCopy}`}>
           <h1 id="about-hero-title" className={styles.heroHeadline}>Know your<br /><em>cryptography.</em></h1>
-        </div>
-        <HeroWave />
-        <div className={`${styles.shell} ${styles.heroNotes}`}>
           <p>Qyphra finds cryptographic operations and certificates in repositories and links findings to source locations so teams can plan post-quantum migration.</p>
         </div>
+        <HeroWave />
       </section>
 
       <section id="threat" className={styles.sectionBand} aria-labelledby="threat-heading">
@@ -129,46 +171,49 @@ export function AboutNarrative() {
             </div>
 
             <div className={styles.threatStagePanel} data-reveal="">
-              <svg
+              <figure className={styles.exposureFigure}>
+                <svg
                 className={styles.horizonCurveSvg}
-                viewBox="0 0 640 210"
+                viewBox="0 0 440 164"
                 role="img"
-                aria-label="Timeline curve illustrating data harvest lifetime versus cryptographic transition runway"
+                aria-label="Illustrative timeline. A message captured today could still need protection when a future quantum computer can decrypt it. A later upgrade cannot protect the captured copy."
               >
-                <line x1="28" y1="168" x2="612" y2="168" className={styles.curveAxis} />
-                <path
-                  d="M 28 152 C 170 146, 260 112, 345 78 C 430 44, 520 34, 612 30"
-                  className={styles.curveLineSecondary}
-                />
-                <path
-                  d="M 28 164 C 190 162, 320 144, 415 102 C 500 64, 560 44, 612 40"
-                  className={styles.curveLineGold}
-                />
+                <text x="12" y="20" className={styles.markerLabel}>Required confidentiality</text>
+                <path d="M12 42H428" className={styles.curveLineSecondary} />
+                <path d="M12 42H428" pathLength="1" strokeDasharray="1" data-exposure="" className={styles.curveLineGold} />
+                <path d="M12 106H428" className={styles.curveAxis} />
+                <path d="M268 42H428V106H268Z" fill="url(#exposure-hatch)" />
+                <defs>
+                  <pattern id="exposure-hatch" width="7" height="7" patternUnits="userSpaceOnUse">
+                    <path d="M0 7L7 0" stroke="currentColor" opacity=".21" />
+                  </pattern>
+                </defs>
+                <text x="348" y="79" textAnchor="middle" className={styles.markerLabelActive}>At risk</text>
                 {[
-                  { x: 108, y: 158, label: "01 CAPTURE" },
-                  { x: 345, y: 78, label: "02 BREAK HORIZON" },
-                  { x: 545, y: 36, label: "03 PQC CUTOVER" },
+                  { x: 12, label: "Capture" },
+                  { x: 268, label: "Possible decryption" },
+                  { x: 126, label: "Upgrade" },
                 ].map((marker, idx) => {
                   const selected = activeThreatIndex === idx;
                   return (
                     <g key={marker.label}>
                       <line
                         x1={marker.x}
-                        y1={marker.y}
+                        y1={42}
                         x2={marker.x}
-                        y2={168}
+                        y2={106}
                         className={selected ? styles.markerStemActive : styles.markerStem}
                       />
                       <circle
                         cx={marker.x}
-                        cy={marker.y}
+                        cy={106}
                         r={selected ? 6.5 : 4}
                         className={selected ? styles.markerDotActive : styles.markerDot}
                       />
                       <text
                         x={marker.x}
-                        y={192}
-                        textAnchor="middle"
+                        y={135}
+                        textAnchor={idx === 0 ? "start" : "middle"}
                         className={selected ? styles.markerLabelActive : styles.markerLabel}
                       >
                         {marker.label}
@@ -176,7 +221,9 @@ export function AboutNarrative() {
                     </g>
                   );
                 })}
-              </svg>
+                </svg>
+                <figcaption>Illustrative timing. An upgrade protects future traffic. Copies captured earlier may still be at risk.</figcaption>
+              </figure>
 
               <div className={styles.threatDetail} aria-live="polite">
                 <div className={styles.threatMetaRow}>
@@ -345,7 +392,7 @@ export function AboutNarrative() {
                   <span>{activeBeat.specimenTitle}</span>
                   <span>Phase {activeBeat.step}</span>
                 </div>
-                <pre className={styles.specimenCode}>
+                <pre key={activeBeat.id} className={styles.specimenCode}>
                   <code>
                     {activeBeat.specimenLines.map((line, i) => (
                       <span key={i} className={styles.specimenLine} data-tone={line.highlight ?? "default"}>
