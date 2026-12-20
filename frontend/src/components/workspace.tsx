@@ -391,15 +391,13 @@ function RepositoryIntake() {
         <span className="picker-action">{file ? "Change file" : "Browse ZIP files"}</span>
         <input className="sr-only" type="file" id="archive" accept=".zip,application/zip" required
           disabled={upload.isPending || upload.isSuccess}
-          aria-describedby={validation ? "archive-hint archive-error" : "archive-hint"} aria-invalid={Boolean(validation)}
+          aria-describedby={[file && "archive-hint", validation && "archive-error"].filter(Boolean).join(" ") || undefined}
+          aria-invalid={Boolean(validation)}
           onChange={(event) => choose(event.target.files?.[0] ?? null)} />
       </label>
-      <p id="archive-hint" className="upload-hint" role="status">
-        {file && <><strong className="mono">{file.name}</strong> · {formatBytes(file.size)}<br /></>}
-        {limits.data
-          ? `Up to ${formatBytes(limits.data.max_upload_bytes)} per ZIP, ${formatBytes(limits.data.max_expanded_bytes)} expanded, ${limits.data.max_files.toLocaleString("en-US")} files, and ${formatBytes(limits.data.max_file_bytes)} per file.`
-          : limits.isPending ? "Checking upload limits…" : "Upload limits unavailable."}
-      </p>
+      {file && <p id="archive-hint" className="upload-hint" role="status">
+        <strong className="mono">{file.name}</strong> · {formatBytes(file.size)}
+      </p>}
       {validation && <p className="field-error" id="archive-error" role="alert">{validation}</p>}
       {limits.isError && !limits.data && <Notice title="Could not load upload limits" tone="error"
         action={<button type="button" className="button button-secondary" onClick={() => void limits.refetch()}>Retry connection</button>}>
@@ -407,13 +405,18 @@ function RepositoryIntake() {
       </Notice>}
       {upload.isError && <Notice title="Upload failed" tone="error">{errorMessage(upload.error)}</Notice>}
       {(upload.isPending || upload.isSuccess) && <div className="upload-progress">
-        <progress aria-label="ZIP upload progress" max={100} value={progress ?? undefined} />
-        <p role="status">{upload.isSuccess ? "ZIP accepted. Opening scan…" : progress === 100 ? "ZIP sent. Waiting for the API…" : "Sending ZIP…"}
-          {progress !== null && progress < 100 && <span aria-hidden="true"> {progress}% sent</span>}
-        </p>
+        <div className="upload-progress-heading">
+          <FileArchive className="repository-activity-icon" size={18} aria-hidden="true" />
+          <p role="status">{upload.isSuccess ? "Repository uploaded. Opening scan…" : "Uploading repository..."}</p>
+          {progress !== null && <span className="upload-percent mono" aria-hidden="true">{progress}%</span>}
+        </div>
+        <div className="upload-progress-track" role="progressbar" aria-label="ZIP upload progress"
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ?? undefined}>
+          <div className="upload-progress-fill" style={{ scale: `${(progress ?? 0) / 100} 1` }} />
+        </div>
       </div>}
       <div className="upload-footer">
-        <button className="button button-primary" disabled={upload.isPending || upload.isSuccess || (limits.isError && !limits.data)}>
+        <button className="button button-primary" disabled={!limits.data || upload.isPending || upload.isSuccess}>
           <Upload size={17} aria-hidden="true" />{upload.isPending ? "Uploading…" : upload.isSuccess ? "Opening scan…" : "Upload and scan"}
         </button>
       </div>

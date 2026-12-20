@@ -189,17 +189,20 @@ test("recovers active polling after a transient failure and stops at a failed sc
   let failUntilRetry = true;
   await page.route(`**/api/v1/scans/${id}`, async (route) => {
     if (route.request().method() === "OPTIONS") return route.continue();
-    if (counts.status > 1 && failUntilRetry) {
+    if (counts.status > 2 && failUntilRetry) {
       await route.fulfill({ status: 503, json: { error: { code: "temporary", message: "Temporarily unavailable." } } });
       return;
     }
     await route.fulfill({ json: {
-      id, state: failUntilRetry ? "running" : "failed", created_at: "2025-01-01T00:00:00Z",
+      id, state: failUntilRetry ? counts.status === 1 ? "queued" : "running" : "failed", created_at: "2025-01-01T00:00:00Z",
       available_results: [], diagnostics: [],
     } });
   });
   await page.goto(`/workspace/scans/${id}`);
+  await expect(page.getByRole("heading", { name: "Scan queued" })).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Scan running" })).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Could not load scan" })).toBeVisible();
   failUntilRetry = false;
   await page.getByRole("button", { name: "Retry status" }).click();

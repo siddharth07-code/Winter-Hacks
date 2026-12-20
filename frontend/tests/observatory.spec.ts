@@ -28,7 +28,7 @@ sys.stdout.buffer.write(stream.getvalue())
 async function upload(page: Page, size = 0, drop = false, capture?: string) {
   await signInFixture(page);
   await page.goto("/workspace/new");
-  await expect(page.getByText(/up to .* per ZIP/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Upload and scan" })).toBeEnabled();
   if (capture && process.env.QYPHRA_ATLAS_RECORD === "1") await page.screenshot({ path: capture });
   const buffer = repository(size);
   if (drop) {

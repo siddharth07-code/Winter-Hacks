@@ -45,7 +45,7 @@ sys.stdout.buffer.write(stream.getvalue())
 }
 
 async function submit(page: Page, data: Buffer) {
-  await expect(page.getByText(/up to .* per ZIP/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Upload and scan" })).toBeEnabled();
   await page.getByLabel("Repository ZIP").setInputFiles({
     name: "repository.zip", mimeType: "application/zip", buffer: data,
   });
@@ -75,7 +75,8 @@ with zipfile.ZipFile(root / "repository.zip", "w") as archive:
       if (request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/scans") uploadRequests++;
     });
     await page.goto("/workspace/new");
-    await expect(page.getByText(/up to 24 MiB per ZIP/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Upload and scan" })).toBeEnabled();
+    await expect(page.getByText(/up to .* per ZIP/i)).toHaveCount(0);
     await page.getByLabel("Repository ZIP").setInputFiles(`${fixtureDir}/too-large.zip`);
     await page.getByRole("button", { name: "Upload and scan" }).click();
     await expect(page.getByRole("alert").filter({ hasText: "exceeds the 24 MiB upload limit" })).toBeVisible();
@@ -93,7 +94,16 @@ with zipfile.ZipFile(root / "repository.zip", "w") as archive:
 
 test("shows transfer progress and recovers from an upload rejected by the API", async ({ page }) => {
   await page.goto("/workspace/new");
-  await expect(page.getByText(/up to 24 MiB per ZIP/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Upload and scan" })).toBeEnabled();
+  await page.evaluate(() => {
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function (body) {
+      XMLHttpRequest.prototype.send = send;
+      send.call(this, body);
+      // Intercepted requests do not produce native transfer events in Chromium.
+      this.upload.dispatchEvent(new ProgressEvent("progress", { lengthComputable: true, loaded: 37, total: 100 }));
+    };
+  });
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/api/v1/scans", async (route) => {
@@ -105,7 +115,14 @@ test("shows transfer progress and recovers from an upload rejected by the API", 
       name: "repository.zip", mimeType: "application/zip", buffer: zip(),
     });
     await page.getByRole("button", { name: "Upload and scan" }).click();
-    await expect(page.getByRole("progressbar", { name: "ZIP upload progress" })).toBeVisible();
+    const progress = page.getByRole("progressbar", { name: "ZIP upload progress" });
+    await expect(progress).toBeVisible();
+    await expect(progress).toHaveAttribute("aria-valuenow", "37");
+    await expect(page.getByText("37%", { exact: true })).toBeVisible();
+    await expect(progress.locator(".upload-progress-fill")).toHaveCSS("scale", "0.37 1");
+    await expect(page.getByText("Uploading repository...", { exact: true })).toBeVisible();
+    await expect(page.locator("progress")).toHaveCount(0);
+    await expect(page.locator(".scan-processing")).toHaveCount(0);
   } finally {
     release();
   }

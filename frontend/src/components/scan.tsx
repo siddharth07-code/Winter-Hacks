@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Download } from "lucide-react";
+import { Download, FileArchive } from "lucide-react";
 import { api, errorMessage, validScanId, type Job } from "@/lib/api";
 import { authSessionVersion, authSubject } from "@/lib/auth-client";
 import { inProgress, scanReportOptions, useJob } from "@/lib/jobs";
@@ -47,11 +47,14 @@ function CbomDownload({ id }: { id: string }) {
 
 function JobNotice({ job }: { job: Job }) {
   if (inProgress(job.state)) {
+    const queued = job.state === "queued";
     return (
-      <div role="status">
-        <Notice title={job.state === "queued" ? "Scan queued" : "Scan running"}>
-          {job.state === "queued" ? "Your archive is waiting for a scan worker." : "Qyphra is analyzing the archive."} This page refreshes automatically.
-        </Notice>
+      <div className="notice scan-processing" role="status" data-scan-state={job.state}>
+        <FileArchive key={job.state} className="repository-activity-icon" size={18} aria-hidden="true" />
+        <div>
+          <h2>{queued ? "Scan queued" : "Scan running"}</h2>
+          <p className="notice-copy">{queued ? "Waiting for a scan worker." : "Analyzing the repository."}</p>
+        </div>
       </div>
     );
   }

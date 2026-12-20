@@ -195,6 +195,24 @@ body:has(.observatory) > main { min-height: 100svh; }
 .observatory-intake .picker-action { text-decoration: none; font-size: var(--workspace-control); font-weight: 500; padding: .55rem .7rem; border: 1px solid var(--boundary); border-radius: 4px; }
 .observatory-intake .upload-footer { border-top: 1px solid var(--line); padding-top: .8rem; }
 
+.observatory-intake .upload-progress { margin-block: .65rem 1rem; gap: .55rem; }
+.upload-progress-heading { display: flex; align-items: center; gap: .5rem; color: var(--ink); }
+.upload-progress-heading .upload-percent { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+.upload-progress-track { height: 3px; overflow: hidden; border-radius: 2px; background: var(--surface-raised); }
+.upload-progress-fill { height: 100%; background: var(--accent); transform-origin: left; }
+.scan-processing { display: flex; align-items: flex-start; gap: .65rem; }
+.scan-processing > svg { margin-top: .125rem; }
+.repository-activity-icon { flex: none; color: var(--accent); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .upload-progress-fill { transition: scale 180ms var(--workspace-ease); }
+  .repository-activity-icon { animation: repository-activity 1.15s ease-in-out 3; }
+}
+
+@keyframes repository-activity {
+  50% { opacity: .62; transform: translateY(-2px); }
+}
+
 .atlas { min-width: 0; margin: .6rem 0 1rem; }
 .atlas-panel { position: relative; inset: auto; width: 100%; max-width: none; max-height: none; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); }
 .atlas-panel[open] { display: block; }
