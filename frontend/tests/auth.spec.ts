@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { signInFixture } from "./auth-fixture";
@@ -6,6 +6,36 @@ import { signInFixture } from "./auth-fixture";
 
 const local = "http://localhost:3300";
 const root = fileURLToPath(new URL("../../", import.meta.url));
+
+async function pauseSessionValidation(page: Page) {
+  let resume!: () => void;
+  const pending = new Promise<void>((resolve) => { resume = resolve; });
+  await page.route("**/api/auth/session", async (route) => {
+    await pending;
+    await route.continue();
+  }, { times: 1 });
+  return resume;
+}
+
+async function expectPendingWorkspace(page: Page) {
+  await expect(page.getByRole("navigation", { name: "Workspace navigation" })).toBeVisible();
+  await expect(page.locator(".observatory-content")).toHaveAttribute("aria-busy", "true");
+  await expect(page.locator(".workspace-session-skeleton")).toBeVisible();
+  await expect(page.getByLabel("Repository ZIP")).toHaveCount(0);
+  await expect(page.getByText("Checking your session", { exact: false })).toHaveCount(0);
+}
+
+test("keeps protected content hidden while session validation leads to sign-in", async ({ page }) => {
+  const resume = await pauseSessionValidation(page);
+  try {
+    await page.goto("/workspace/new");
+    await expectPendingWorkspace(page);
+  } finally {
+    resume();
+  }
+  await expect(page).toHaveURL(/\/login\?next=%2Fworkspace%2Fnew$/);
+  await expect(page.getByLabel("Repository ZIP")).toHaveCount(0);
+});
 
 test("direct sign-in, refresh, logout and account isolation", async ({ page, context }) => {
   await page.goto("/workspace/new");
@@ -24,8 +54,15 @@ test("direct sign-in, refresh, logout and account isolation", async ({ page, con
   expect(await page.evaluate(() => document.cookie)).not.toMatch(/qyphra-(access|refresh)/);
   const originalRefresh = cookies.find((cookie) => cookie.name === "qyphra-refresh")?.value;
   await context.clearCookies({ name: "qyphra-access" });
-  await page.reload();
+  const resume = await pauseSessionValidation(page);
+  try {
+    await page.reload();
+    await expectPendingWorkspace(page);
+  } finally {
+    resume();
+  }
   await expect(page.getByLabel("Repository ZIP")).toBeAttached();
+  await expect(page.locator(".workspace-session-skeleton")).toHaveCount(0);
   const rotatedRefresh = (await context.cookies()).find((cookie) => cookie.name === "qyphra-refresh")?.value;
   expect(Boolean(rotatedRefresh && rotatedRefresh !== originalRefresh)).toBe(true);
   expect((await page.request.post("/api/auth/session", { headers: { Origin: "https://outside.invalid" } })).status()).toBe(403);

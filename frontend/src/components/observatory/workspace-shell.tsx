@@ -7,6 +7,27 @@ import { useEffect, useState, type ReactNode } from "react";
 import { announceSignIn, restoreSession, signOut, useAuth } from "@/lib/auth-client";
 import { gatewayHref } from "@/lib/auth-routes";
 
+function SessionSkeleton({ path }: { path: string }) {
+  const ledger = path === "/workspace";
+  const intake = path === "/workspace/new";
+  return (
+    <div className="shell work-page workspace-session-skeleton">
+      <p className="sr-only" role="status">Loading workspace</p>
+      <div aria-hidden="true">
+        <div className="page-heading">
+          <div className="session-skeleton-heading"><span /><span /></div>
+        </div>
+        {!ledger && !intake && <div className="report-nav session-skeleton-tabs"><span /><span /><span /></div>}
+        <div className={ledger ? "workspace-grid observatory-ledger" : intake ? "observatory-intake" : undefined}>
+          <div className="session-skeleton-panel" data-view={intake ? "intake" : path.endsWith("/dependencies") ? "graph" : undefined}>
+            <span /><span />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function WorkspaceShell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
@@ -15,6 +36,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const [logoutError, setLogoutError] = useState("");
   const auth = useAuth();
   const sample = path === "/workspace/sample";
+  const sessionPending = !sample && !auth.session && !logoutError;
   useEffect(() => {
     if (!sample && auth.status === "idle") void restoreSession();
   }, [auth.status, sample]);
@@ -40,8 +62,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     });
   };
 
-  if (!sample && !auth.session && !logoutError) {
-    return <p className="shell work-page" role="status">{leaving ? "Signing out…" : "Checking your session…"}</p>;
+  if (leaving && sessionPending) {
+    return <p className="shell work-page" role="status">Signing out…</p>;
   }
 
   return <div className="observatory" data-rail-collapsed={collapsed}>
@@ -70,10 +92,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         {auth.status === "signed-in" && <button className="icon-button" type="button" aria-label="Sign out" title="Sign out" onClick={leave}>
           <LogOut size={16} aria-hidden="true" />
         </button>}
+        {sessionPending && <div className="session-skeleton-action" aria-hidden="true" />}
       </nav>
     </aside>
-    <div key={path} className="observatory-content">
-      {!logoutError || sample ? children :
+    <div key={path} className="observatory-content" aria-busy={sessionPending || undefined}>
+      {sessionPending ? <SessionSkeleton path={path} /> : !logoutError || sample ? children :
         <section className="shell work-page" aria-label="Workspace sign-in">
           <p role="alert">{logoutError}</p>
           <button className="button button-secondary" type="button" onClick={leave}>Retry sign-out</button>

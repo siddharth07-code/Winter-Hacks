@@ -39,6 +39,26 @@ body:has(.observatory) > main { min-height: 100svh; }
 .observatory[data-rail-collapsed="true"] :is(.rail-wordmark, .rail-links span) { display: none; }
 .observatory[data-rail-collapsed="true"] .rail-links a { justify-content: center; }
 .observatory-content { min-width: 0; }
+.session-skeleton-action { width: 44px; height: 44px; }
+.session-skeleton-heading { width: min(100%, 22rem); display: grid; gap: .45rem; }
+.workspace-session-skeleton :is(.session-skeleton-heading, .session-skeleton-tabs, .session-skeleton-panel) > span {
+  display: block;
+  border-radius: 3px;
+  background: var(--surface-raised);
+}
+.session-skeleton-heading > span:first-child { width: 66%; height: clamp(1.7rem, 3vw, 2.75rem); }
+.session-skeleton-heading > span:last-child { width: 88%; height: .86rem; }
+.session-skeleton-tabs { min-height: 44px; align-items: center; }
+.session-skeleton-tabs > span { width: 3.5rem; height: .8rem; }
+.session-skeleton-panel {
+  display: grid; align-content: start; gap: .65rem;
+  min-height: 8rem; padding: .95rem;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 5px;
+}
+.session-skeleton-panel[data-view="intake"] { min-height: 6rem; }
+.session-skeleton-panel[data-view="graph"] { min-height: 24rem; }
+.session-skeleton-panel > span { width: min(68%, 16rem); height: .75rem; }
+.session-skeleton-panel > span:first-child { width: min(42%, 8rem); }
 .observatory .work-page { width: min(100% - clamp(1.5rem, 4.4vw, 4.6rem), 103rem); padding-block: clamp(1.1rem, 2.1vw, 2.15rem) 3rem; }
 .observatory .page-heading { gap: .65rem 1rem; padding-bottom: 1rem; margin-bottom: 1rem; }
 .observatory .page-heading h1 { font-size: clamp(1.7rem, 3vw, 2.75rem); line-height: 1.06; font-weight: 570; letter-spacing: -.046em; }
