@@ -9,8 +9,6 @@ import { createFragmentAtlas, sampleWordmark } from "./core-type";
 const desktopCount = 24_800;
 const mobileCount = 8_800;
 const vortexRadiansPerSecond = .17;
-// A steady 30 Hz callback cadence is supported. Leave room for scheduler jitter.
-const slowFrameThreshold = 1000 / 30 + 4;
 
 function samples(count: number, lines: boolean): BufferGeometry {
   const buffers = Array.from({ length: 5 }, () => new Float32Array(count * 3));
@@ -132,14 +130,11 @@ export function createCore(
   let height = 0;
   let force = 0;
   let targetForce = 0;
-  let lastTick = 0;
   let lastRender = 0;
   let activeUntil = 0;
   let time = 0;
   let touchTimer = 0;
   let warmupTimer = 0;
-  let slowFrames = 0;
-  let degraded = false;
   let ready = false;
   let showingTrail = false;
   let disposed = false;
@@ -179,11 +174,9 @@ export function createCore(
     height = stage.clientHeight;
     if (!width || !height) return;
     const constrained = coarse.matches || width < 760;
-    const density = constrained
-      ? degraded ? 3_300 : mobileCount
-      : degraded ? 8_400 : desktopCount;
+    const density = constrained ? mobileCount : desktopCount;
     const count = Math.min(geometry.getAttribute("position").count, density);
-    const dpr = Math.min(window.devicePixelRatio || 1, degraded ? 1 : constrained ? 1.25 : 1.55);
+    const dpr = Math.min(window.devicePixelRatio || 1, constrained ? 1.25 : 1.55);
     geometry.setDrawRange(0, count);
     renderer.setPixelRatio(dpr);
     renderer.setSize(width, height, false);
@@ -224,27 +217,17 @@ export function createCore(
   function stop() {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
-    lastTick = lastRender = 0;
-    slowFrames = 0;
+    lastRender = 0;
   }
 
   function tick(now: number) {
     frame = 0;
     if (!width || !height) return;
-    const since = lastTick ? now - lastTick : 16;
-    lastTick = now;
     const moving = now < activeUntil || Math.abs(force - targetForce) > .003 || (!coarse.matches && (state.stage < .5 || state.stage > 3.98));
-    const interval = coarse.matches || degraded ? (moving ? 30 : 46) : moving ? 14 : 30;
+    const interval = coarse.matches ? (moving ? 30 : 46) : moving ? 14 : 30;
     if (lastRender && now - lastRender < interval) {
       requestFrame();
       return;
-    }
-
-    if (ready && !degraded && lastRender && since > slowFrameThreshold) slowFrames++;
-    else slowFrames = Math.max(0, slowFrames - 1);
-    if (slowFrames >= 18) {
-      degraded = true;
-      resize();
     }
 
     const elapsed = lastRender ? (now - lastRender) / 1000 : 0;
