@@ -1,5 +1,21 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "Manrope";
+  src: url("../fonts/manrope-latin-wght-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono Variable";
+  src: url("@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 @theme inline {
   --color-obsidian: var(--bg);
   --color-electric: var(--accent);
@@ -45,6 +61,7 @@ main:focus { outline: none; }
 .site-header[data-core-header] { position: absolute; z-index: 4; inset: 0 0 auto; background: transparent; border: 0; }
 [data-core-header] .wordmark { display: inline-flex; align-items: center; gap: .5rem; letter-spacing: -.055em; color: #f0ede4; }
 [data-core-header] .wordmark svg { color: #35d9a0; flex: none; }
+[data-core-header] nav a { font-family: "Manrope", var(--font-sans); font-weight: 500; }
 html:has([data-core-header]) { overscroll-behavior: none; }
 
 .site-footer {
@@ -108,6 +125,8 @@ html:has([data-core-header]) { overscroll-behavior: none; }
   transition: color .18s ease;
 }
 .footer-nav a:hover, .footer-nav a[aria-current="page"] { color: var(--accent); }
+body:has([data-core-header]) .footer-nav a { font-family: "Manrope", var(--font-sans); }
+body:has([data-core-header]) .footer-copy { font-family: "Geist Mono Variable", var(--font-mono); }
 .site-footer :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 /* Keep the transparent shared footer visible across every landing scene without expanding scrollHeight. */
