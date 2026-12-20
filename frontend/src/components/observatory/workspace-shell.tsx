@@ -72,7 +72,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         </button>}
       </nav>
     </aside>
-    <div className="observatory-content">
+    <div key={path} className="observatory-content">
       {!logoutError || sample ? children :
         <section className="shell work-page" aria-label="Workspace sign-in">
           <p role="alert">{logoutError}</p>

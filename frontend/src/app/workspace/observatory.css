@@ -19,6 +19,7 @@ body:has(.observatory) {
 body:has(.observatory) > .site-footer { display: none; }
 body:has(.observatory) > main { min-height: 100svh; }
 .observatory {
+  --workspace-ease: cubic-bezier(0.22, 1, 0.36, 1);
   display: grid; grid-template-columns: 11.25rem minmax(0, 1fr); min-height: 100svh;
 }
 .observatory[data-rail-collapsed="true"] { grid-template-columns: 3.7rem minmax(0, 1fr); }
@@ -29,7 +30,8 @@ body:has(.observatory) > main { min-height: 100svh; }
   border-radius: 4px; color: var(--muted);
 }
 .rail-toggle { min-width: 44px; justify-content: center; }
-.rail-links a { font-size: .82rem; white-space: nowrap; }
+.rail-links { --rail-link-size: .82rem; }
+.rail-links a { font-size: var(--rail-link-size); white-space: nowrap; }
 .rail-links a[aria-current="page"] { background: var(--surface-raised); color: var(--ink); }
 .rail-links a[aria-current="page"] svg { color: var(--champagne); }
 .rail-links a:hover, .rail-toggle:hover { background: var(--surface-raised); color: var(--ink); }
@@ -246,7 +248,8 @@ body:has(.observatory) > main { min-height: 100svh; }
 .atlas-source-table { padding-bottom: 1.3rem; }
 @media (max-width: 960px) {
   .observatory { grid-template-columns: 8.8rem minmax(0, 1fr); }
-  .rail-links a { font-size: .75rem; padding-inline: .4rem; gap: .4rem; }
+  .rail-links { --rail-link-size: .75rem; }
+  .rail-links a { padding-inline: .4rem; gap: .4rem; }
   .atlas-body[data-inspector="true"] { grid-template-columns: minmax(0, 1fr) 15rem; }
 }
 @media (max-width: 760px) {
@@ -401,3 +404,77 @@ body:has(.observatory) > main { min-height: 100svh; }
 .source-operation { color: #9bd8bf; }
 .source-algorithm { color: var(--accent); }
 .source-redacted { color: var(--muted); }
+
+@keyframes workspace-page-enter {
+  from { opacity: .82; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes workspace-panel-enter {
+  from { opacity: .88; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .observatory-content {
+    animation: workspace-page-enter 180ms var(--workspace-ease);
+  }
+
+  /* Keep entrances on the panels themselves so updates to their contents do not replay them. */
+  .observatory :is(.workspace-tools, .findings-pane, .atlas-panel) {
+    animation: workspace-panel-enter 200ms var(--workspace-ease);
+  }
+
+  .observatory :is(.button, .icon-button, .rail-toggle, .atlas-levels button, .atlas-filter) {
+    transition: background-color 150ms var(--workspace-ease), border-color 150ms var(--workspace-ease),
+      color 150ms var(--workspace-ease), scale 150ms var(--workspace-ease);
+  }
+
+  .observatory :is(.button, .icon-button, .rail-toggle, .atlas-levels button, .atlas-filter):not(:disabled):active {
+    scale: .98;
+  }
+
+  .observatory :is(.rail-links a, .report-nav a, .findings-row, .atlas-row, .inspector-toggle) {
+    transition: background-color 150ms var(--workspace-ease), color 150ms var(--workspace-ease),
+      border-color 150ms var(--workspace-ease);
+  }
+
+  @supports (interpolate-size: allow-keywords) and (interactivity: inert) and selector(details::details-content) {
+    /* Keep closing content out of the tab order while its height settles. */
+    .observatory details::details-content {
+      interpolate-size: allow-keywords;
+      block-size: 0;
+      overflow: clip;
+      overflow-clip-margin: 4px;
+      transition: block-size 200ms var(--workspace-ease), content-visibility 200ms allow-discrete;
+    }
+
+    .observatory details:not([open])::details-content { interactivity: inert; }
+    .observatory details[open]::details-content { block-size: auto; }
+  }
+}
+
+@media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
+  .observatory { transition: grid-template-columns 220ms var(--workspace-ease); }
+  .observatory-rail { overflow-x: clip; }
+  .rail-links { position: relative; isolation: isolate; }
+
+  /* The first two links are the only selectable workspace destinations. */
+  .rail-links::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: -1;
+    font-size: var(--rail-link-size);
+    block-size: max(44px, calc(1lh + 1.1rem));
+    border-radius: 4px;
+    background: var(--selected, #252d37);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 220ms var(--workspace-ease), opacity 150ms var(--workspace-ease);
+  }
+
+  .rail-links:has(a[aria-current])::before { opacity: 1; }
+  .rail-links:has(a:nth-of-type(2)[aria-current])::before { transform: translateY(100%); }
+  .rail-links a[aria-current] { background: transparent; }
+}
