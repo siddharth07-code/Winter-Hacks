@@ -91,29 +91,25 @@ export function AboutNarrative() {
 
   return (
     <div ref={rootRef} className={styles.aboutPage}>
-      {/* Band 1: Opening Typographic Horizon + Mathematical Lattice Canvas */}
       <section className={styles.heroBand} aria-labelledby="about-hero-title">
         <div className={styles.shell}>
           <h1 id="about-hero-title" className={styles.heroHeadline}>Know your<br /><em>cryptography.</em></h1>
         </div>
         <HeroWave />
         <div className={`${styles.shell} ${styles.heroNotes}`}>
-          <p>For decades, cryptography has protected our identities, infrastructure, and most sensitive information. How do you protect what you have yet to discover?</p>
-          <p>Qyphra maps cryptographic dependencies and turns source evidence into an audit trail for the post-quantum transition.</p>
+          <p>Qyphra finds cryptographic operations and certificates in repositories and links findings to source locations so teams can plan post-quantum migration.</p>
         </div>
       </section>
 
-      {/* Band 2: Quantum Threat, Shor's Algorithm & Harvest-Now-Decrypt-Later */}
       <section id="threat" className={styles.sectionBand} aria-labelledby="threat-heading">
         <div className={styles.shell}>
           <div className={styles.splitGrid}>
             <div className={styles.stickyColumn} data-reveal="">
-              <p className={styles.sectionIndex}>01 · The Mathematics</p>
               <h2 id="threat-heading" className={styles.sectionTitle}>
-                The mathematics is established. Migration is the bottleneck.
+                Why post-quantum migration starts now
               </h2>
               <p className={styles.sectionCopy}>
-                Shor&apos;s algorithm undermines factoring and discrete-logarithm cryptography across RSA, DSA, ECDSA, and ECDH. Because encrypted traffic intercepted today can be retained until fault-tolerant quantum systems exist, exposure begins at the moment key establishment is deployed.
+                Shor&apos;s algorithm undermines factoring and discrete-logarithm cryptography across <span className={styles.technicalTerm}>RSA</span>, <span className={styles.technicalTerm}>DSA</span>, <span className={styles.technicalTerm}>ECDSA</span>, and <span className={styles.technicalTerm}>ECDH</span>. Because encrypted traffic intercepted today can be retained until fault-tolerant quantum systems exist, exposure begins at the moment key establishment is deployed.
               </p>
 
               <div className={styles.horizonTabs} role="group" aria-label="Select quantum threat horizon">
@@ -199,12 +195,10 @@ export function AboutNarrative() {
         </div>
       </section>
 
-      {/* Band 3: Industry Urgency & Verified NIST Standards Ledger */}
       <section id="evidence" className={styles.sectionBandAlt} aria-labelledby="evidence-heading">
         <div className={styles.shell}>
-          <p className={styles.sectionIndex}>02 · Industry Response & Standards</p>
           <h2 id="evidence-heading" className={styles.sectionTitle}>
-            The industry is responding. The standards are finalized.
+            NIST’s post-quantum standards
           </h2>
 
           <figure className={styles.quoteMonolith} data-reveal="">
@@ -245,23 +239,21 @@ export function AboutNarrative() {
           </div>
 
           <p className={styles.corpusVerification}>
-            <strong>Local evidence grounding:</strong> Qyphra ships a local, SHA-256 verified retrieval index spanning {CORPUS_FACTS.publications} NIST and IETF publications ({CORPUS_FACTS.chunks.toLocaleString()} indexed chunks, verified {CORPUS_FACTS.verifiedDate}). {CORPUS_FACTS.note}
+            The local standards index covers <span className={styles.technicalTerm}>{CORPUS_FACTS.publications}</span> NIST and IETF publications. It contains <span className={styles.technicalTerm}>{CORPUS_FACTS.chunks.toLocaleString()}</span> indexed passages and was verified on <span className={styles.technicalTerm}>{CORPUS_FACTS.verifiedDate}</span>. {CORPUS_FACTS.note}
           </p>
         </div>
       </section>
 
-      {/* Band 4: Target Audiences: One Workspace */}
       <section id="audiences" className={styles.sectionBand} aria-labelledby="audiences-heading">
         <div className={styles.shell}>
           <div className={styles.audienceHeader} data-reveal="">
             <div>
-              <p className={styles.sectionIndex}>03 · Who Qyphra Serves</p>
               <h2 id="audiences-heading" className={styles.sectionTitle}>
-                One workspace. A unified view of cryptographic risk across engineering and audit teams.
+                How teams use a repository audit
               </h2>
             </div>
             <p className={styles.sectionCopy}>
-              Security, engineering, compliance, and architecture teams interrogate different layers of the same repository audit without conflicting spreadsheets or unverified guidance.
+              Select a role to see which evidence it uses and what it needs to verify.
             </p>
           </div>
 
@@ -320,14 +312,12 @@ export function AboutNarrative() {
         </div>
       </section>
 
-      {/* Band 5: Discover. Assess. Evolve. Scroll Choreography */}
       <section id="pipeline" className={styles.sectionBandAlt} aria-labelledby="pipeline-heading">
         <div className={styles.shell}>
           <div className={styles.pipelineLayout}>
             <div className={styles.pipelineSticky} data-reveal="">
-              <p className={styles.sectionIndex}>04 · Discover. Assess. Evolve.</p>
               <h2 id="pipeline-heading" className={styles.sectionTitle}>
-                From raw repository bytes to CycloneDX 1.6 evidence.
+                From source code to a CycloneDX 1.6 CBOM
               </h2>
 
               <div className={styles.beatSelector} role="group" aria-label="Select pipeline phase">
@@ -339,7 +329,7 @@ export function AboutNarrative() {
                     aria-pressed={activeBeatIndex === idx}
                     onClick={() => setActiveBeatIndex(idx)}
                   >
-                    {beat.step} · {beat.id}
+                    {beat.id}
                   </button>
                 ))}
               </div>
@@ -398,18 +388,14 @@ export function AboutNarrative() {
       {/* Band 6: Signature Animated AWS Architecture Visualization */}
       <AwsArchitecture />
 
-      {/* Band 7: Closing Statement & Workspace CTA */}
       <section className={styles.closingBand} aria-labelledby="closing-heading">
         <div className={styles.shell}>
           <div className={styles.closingInner}>
             <div data-closing-rule="" className={styles.champagneRuleCenter} aria-hidden="true" />
-            <p className={styles.closingPrelude}>
-              Because preparing for tomorrow is not simply about adopting new algorithms. It is about understanding the systems we depend on today.
-            </p>
             <h2 id="closing-heading" className={styles.closingHeadline}>
-              The quantum transition starts with awareness.
+              Read a sample audit
             </h2>
-            <Link href="/workspace/sample" className={styles.panelActionLink}>View a sample audit</Link>
+            <Link href="/workspace/sample" className={styles.panelActionLink}>Open sample findings</Link>
           </div>
         </div>
       </section>

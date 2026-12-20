@@ -59,9 +59,8 @@ export function AwsArchitecture() {
   return (
     <section id="architecture" className={styles.architecture} aria-labelledby="architecture-title">
       <div className={styles.shell}>
-        <p className={styles.sectionIndex}>05 · Engineering</p>
-        <h2 id="architecture-title" className={styles.sectionTitle}>Anatomy of a scan.</h2>
-        <p className={styles.sectionCopy}>Follow a repository from authenticated upload to published evidence. The diagram shows the AWS runtime path when cloud processing is enabled.</p>
+        <h2 id="architecture-title" className={styles.sectionTitle}>How a scan runs on AWS</h2>
+        <p className={styles.sectionCopy}>Select a phase to see which services handle the upload, analysis, and report when cloud processing is enabled.</p>
         <div className={styles.phaseNav} role="group" aria-label="Select AWS scan phase">
           {phases.map((item, i) => (
             <button type="button" aria-pressed={index === i} key={item.step} onClick={() => setIndex(i)}>
