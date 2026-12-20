@@ -3,9 +3,25 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Compass, Database, LogOut, PanelLeftClose, PanelLeftOpen, ScanLine } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { QyphraMark } from "@/components/navigation";
 import { announceSignIn, restoreSession, signOut, useAuth } from "@/lib/auth-client";
 import { gatewayHref } from "@/lib/auth-routes";
+
+function SigningOut() {
+  const status = useRef<HTMLDivElement>(null);
+  useEffect(() => { status.current?.focus(); }, []);
+
+  return (
+    <div className="observatory workspace-signout">
+      <div ref={status} className="workspace-signout-panel" role="status" tabIndex={-1}>
+        <QyphraMark size={30} />
+        <p>Signing out...</p>
+        <span className="workspace-signout-progress" aria-hidden="true" />
+      </div>
+    </div>
+  );
+}
 
 function SessionSkeleton({ path }: { path: string }) {
   const ledger = path === "/workspace";
@@ -62,9 +78,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     });
   };
 
-  if (leaving && sessionPending) {
-    return <p className="shell work-page" role="status">Signing out…</p>;
-  }
+  if (leaving) return <SigningOut />;
 
   return <div className="observatory" data-rail-collapsed={collapsed}>
     <aside className="observatory-rail">

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
 
-function QyphraMark({ size = 29 }: { size?: number }) {
+export function QyphraMark({ size = 29 }: { size?: number }) {
   return (
     <svg viewBox="0 0 32 32" width={size} height={size} fill="none" aria-hidden="true" focusable="false">
       <path d="M27 21V10l-11-6-11 6v12l11 6 6-3.3" stroke="currentColor" strokeWidth="2.2" />
