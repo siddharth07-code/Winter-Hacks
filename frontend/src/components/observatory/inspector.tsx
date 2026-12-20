@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { Findings, Graph } from "@/lib/api";
-import { assessmentTitle, CertificateParameters } from "../certificate-assessment";
+import { AssessmentLabel, CertificateParameters } from "../certificate-assessment";
 import { Tag } from "../ui";
 import { kindLabels, type AssessmentContext, type GraphEdge, type GraphNode } from "./graph-data";
 
@@ -76,7 +76,7 @@ export function Inspector({ node, edges, impact, migration, findings, assessment
     </button>
     {open && <div id="node-evidence" className="inspector-body">
       <p className="instrument-caption">{kindLabels[node.type]}</p>
-      <h3>{node.data.label}</h3>
+      <h3>{node.data.path || node.data.algorithm ? <span className="mono">{node.data.label}</span> : node.data.label}</h3>
       {(node.data.path || finding) && <p className="mono">{finding
         ? `${finding.file}:${finding.line}:${finding.column}` : node.data.path}</p>}
       {finding?.evidence && <pre>{finding.evidence}</pre>}
@@ -88,7 +88,7 @@ export function Inspector({ node, edges, impact, migration, findings, assessment
         <h4>Risk and migration ({assessments.length})</h4>
         {assessments.slice(0, assessmentLimit).map(({ assessment: item, node: record, edge }) =>
           <details key={edge.id}>
-            <summary>{item ? assessmentTitle(item) : record.data.label} · {edge.data.evidence.path}:{edge.data.evidence.line}</summary>
+            <summary>{item ? <AssessmentLabel entry={item} /> : record.data.label} · <span className="mono">{edge.data.evidence.path}:{edge.data.evidence.line}</span></summary>
             {item ? <>
               <Tag label={item.priority.level} />
               <CertificateParameters role={item.role} configuration={item.configuration} />

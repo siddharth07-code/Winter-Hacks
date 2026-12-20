@@ -7,7 +7,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api, ApiError, errorMessage, type Assessment, type FindingGuidance, type Findings, type Graph } from "@/lib/api";
 import type { ReportView } from "@/lib/views";
 import { scanReportOptions } from "@/lib/jobs";
-import { assessmentTitle, CertificateParameters } from "./certificate-assessment";
+import { AssessmentLabel, assessmentTitle, CertificateParameters } from "./certificate-assessment";
 import { FindingGuidanceDetails, GuidanceDialog } from "./standards-guidance";
 import { Notice, StatLine, Tag } from "./ui";
 
@@ -130,7 +130,7 @@ export function FindingReport({ data, id, sample }: FindingReportProps) {
                     }}>
                     <span className="findings-row-summary">
                       <span className="findings-row-identity">
-                        <strong>{item.algorithm}</strong>{" "}
+                        <strong className="mono">{item.algorithm}</strong>{" "}
                         {item.metadata?.source_operation === "createHmac" ?
                           "keyed authentication" : item.operation.replaceAll("_", " ")}
                       </span>
@@ -179,7 +179,7 @@ function AssessmentReport({ data }: { data: Assessment }) {
           <li key={`${item.evidence.finding_id}/${item.role}`}>
             <details>
               <summary>
-                <span className="detail-title"><strong>{assessmentTitle(item)}</strong>
+                <span className="detail-title"><strong><AssessmentLabel entry={item} /></strong>
                   <small className="mono">{item.evidence.file}:{item.evidence.line} · {item.evidence.finding_id}</small></span>
                 <span className="detail-score"><Tag label={item.priority.level} /> <span className="mono">{item.priority.score}/100</span></span>
               </summary>
@@ -281,7 +281,7 @@ function MigrationAssessments({ items }: { items: AssessmentEntry[] }) {
     <ul className="detail-list">{items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((item) =>
       <li key={item.assessment_id}><details>
         <summary><span className="detail-title">
-          <strong>{assessmentTitle(item)}</strong>
+          <strong><AssessmentLabel entry={item} /></strong>
           <small className="mono">{item.evidence.path}:{item.evidence.line}:{item.evidence.column}</small>
         </span><Tag label={item.priority.level} /></summary>
         <div className="detail-body">

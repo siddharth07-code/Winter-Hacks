@@ -395,7 +395,7 @@ function RepositoryIntake() {
           onChange={(event) => choose(event.target.files?.[0] ?? null)} />
       </label>
       <p id="archive-hint" className="upload-hint" role="status">
-        {file && <><strong>{file.name}</strong> · {formatBytes(file.size)}<br /></>}
+        {file && <><strong className="mono">{file.name}</strong> · {formatBytes(file.size)}<br /></>}
         {limits.data
           ? `Up to ${formatBytes(limits.data.max_upload_bytes)} per ZIP, ${formatBytes(limits.data.max_expanded_bytes)} expanded, ${limits.data.max_files.toLocaleString("en-US")} files, and ${formatBytes(limits.data.max_file_bytes)} per file.`
           : limits.isPending ? "Checking upload limits…" : "Upload limits unavailable."}

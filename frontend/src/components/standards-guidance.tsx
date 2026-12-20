@@ -45,7 +45,7 @@ function GuidanceContent({ data, severity }: { data: FindingGuidance; severity: 
         <p className="guidance-status">{data.status === "recommendation" ? "Recommendation" : "Manual review"}</p>
         <h3>{data.action}</h3>
         <div className="guidance-identity">
-          <strong>{observation.algorithm}</strong>
+          <strong className="mono">{observation.algorithm}</strong>
           <span className="guidance-severity">{observation.operation.replaceAll("_", " ")}</span>
           <span className="guidance-severity">Scanner severity <Tag label={severity} /></span>
         </div>
@@ -54,7 +54,7 @@ function GuidanceContent({ data, severity }: { data: FindingGuidance; severity: 
       <div className="guidance-context">
         <p><strong>Source</strong> <span className="mono">{data.file}:{data.line}</span></p>
         {observation.configured_version && <p>
-          <strong>Configured protocol</strong> {observation.configured_version} · {observation.setting_kind}
+          <strong>Configured protocol</strong> <span className="mono">{observation.configured_version}</span> · {observation.setting_kind}
         </p>}
         {observation.algorithm === "TLS" && <p><strong>Negotiated protocol</strong> <span>Unknown</span></p>}
         {observation.algorithm === "RSA" && <p><strong>RSA modulus length</strong> <span>
@@ -106,7 +106,7 @@ export function FindingGuidanceDetails({ finding, query, bundledGuidance }: {
         <dl className="guidance-context">
           <div><dt>Location</dt><dd className="mono">{finding.file}:{finding.line}:{finding.column}</dd></div>
           <div><dt>Finding ID</dt><dd className="mono">{finding.finding_id}</dd></div>
-          <div><dt>Library</dt><dd>{finding.library}</dd></div>
+          <div><dt>Library</dt><dd className="mono">{finding.library}</dd></div>
         </dl>
         {finding.evidence && <SourceExcerpt finding={finding} />}
       </details>

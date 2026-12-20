@@ -2,10 +2,21 @@ import type { Assessment } from "@/lib/api";
 
 type Entry = Assessment["assessments"][number];
 
-export function assessmentTitle({ role, algorithm, operation }: Pick<Entry, "role" | "algorithm" | "operation">) {
-  const label = role === "certificate_signature" ? "Issuer signature"
+function assessmentRoleLabel({ role, operation }: Pick<Entry, "role" | "operation">) {
+  return role === "certificate_signature" ? "Issuer signature"
     : role === "certificate_subject_key" ? "Subject public key" : operation.replaceAll("_", " ");
+}
+
+export function assessmentTitle(entry: Pick<Entry, "role" | "algorithm" | "operation">) {
+  const { role, algorithm } = entry;
+  const label = assessmentRoleLabel(entry);
   return role === "source" ? `${algorithm} · ${label}` : `${label} · ${algorithm}`;
+}
+
+export function AssessmentLabel({ entry }: { entry: Pick<Entry, "role" | "algorithm" | "operation"> }) {
+  const algorithm = <span className="mono">{entry.algorithm}</span>;
+  const label = assessmentRoleLabel(entry);
+  return entry.role === "source" ? <>{algorithm} · {label}</> : <>{label} · {algorithm}</>;
 }
 
 export function CertificateParameters({ role, configuration }: { role: Entry["role"]; configuration?: Entry["configuration"] | null }) {
@@ -25,6 +36,6 @@ export function CertificateParameters({ role, configuration }: { role: Entry["ro
   ];
   const available = rows.filter(([, value]) => value != null && value !== "");
   return available.length ? <dl className="term-list" aria-label="Certificate parameters">
-    {available.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+    {available.map(([label, value]) => <div key={label}><dt>{label}</dt><dd className="mono">{value}</dd></div>)}
   </dl> : null;
 }
