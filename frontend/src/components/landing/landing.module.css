@@ -295,6 +295,41 @@
   }
 }
 
+@media (max-width: 720px) and (min-height: 520px) {
+  .hero .heroCenter {
+    position: static;
+    padding-bottom: calc(9.5rem + env(safe-area-inset-bottom));
+  }
+  .hero .heroActions {
+    position: absolute;
+    left: 50%;
+    bottom: calc(clamp(4.4rem, 9.5dvh, 6.75rem) + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    width: min(100% - 2 * var(--gutter), 18.75rem);
+    flex-direction: column;
+    align-items: stretch;
+    gap: .75rem;
+    margin-top: 0;
+  }
+  .hero .heroActions .orbitalLink {
+    width: 100%;
+    margin-top: 0;
+    border-radius: 13px;
+  }
+  .hero .heroActions :is(.orbitalCapsule, .sampleAuditLink) {
+    width: 100%;
+    min-height: 49px;
+    padding-inline: 20px;
+    border-radius: 13px;
+    font-size: .92rem;
+  }
+  .hero .heroActions .orbitalCapsule::after { border-radius: 12px; }
+  .hero .heroActions :is(.orbitalArrow, .sampleAuditLink > svg) {
+    width: 16px;
+    height: 16px;
+  }
+}
+
 @media (max-height: 475px) {
   .heroCenter, .exploreCopy {
     padding-top: calc(2.75rem + env(safe-area-inset-top));

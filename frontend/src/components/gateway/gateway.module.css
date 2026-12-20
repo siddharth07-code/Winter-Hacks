@@ -47,12 +47,22 @@
   border:1px solid #50422e; border-radius:.74em;
   padding:0 1.05em; color:#f6ebda;
 }
-.field { gap:.85em; background:#090b09; font-size:.95em }
+.field { gap:.85em; background:#0c0e0c; font-size:.95em }
 .field + .field { margin-top:.82em }
 .field:focus-within { border-color:#eac181 }
-.field input { min-width:0; flex:1; outline:none }
+.field input { min-width:0; flex:1; outline:none; background:transparent; color:#f6ebda }
+.field input:-webkit-autofill,
+.field input:-webkit-autofill:hover,
+.field input:-webkit-autofill:focus {
+  -webkit-text-fill-color:#f6ebda;
+  -webkit-box-shadow:0 0 0 1000px #0c0e0c inset;
+  box-shadow:0 0 0 1000px #0c0e0c inset;
+  transition:background-color 9999s ease-out 0s;
+  caret-color:#f6ebda;
+}
 .field input::placeholder { color:#c9c0b4 }
-.field button { width:44px; height:44px; margin-right:-.55em }
+.field button { width:44px; height:44px; margin-right:-.55em; border-radius:8px }
+.field button:focus-visible { outline-offset:0 }
 .gateway svg { stroke-width:1.7; flex:none }
 .forgot, .bottom button { color:#ffcf82; font-weight:500; min-height:44px }
 .forgot { font-size:.9em; margin:.48em .45em 0 auto }
@@ -61,7 +71,53 @@
   color:#160e04; font-weight:650; border-color:#f1cc93;
   box-shadow:inset 0 1px 1px #ffedc653;
 }
-.bottom { margin-top:2.68em; padding-top:1.6em; border-top:1px solid #373124; font-size:.95em; flex-wrap:wrap }
+.bottom {
+  position:relative;
+  margin-top:2.68em;
+  padding-top:1.6em;
+  border-top:0;
+  font-size:.95em;
+  flex-wrap:wrap;
+}
+.bottom::before {
+  content:"";
+  position:absolute;
+  inset:0 0 auto;
+  height:1px;
+  pointer-events:none;
+  background-image:linear-gradient(
+    90deg,
+    rgb(216 183 125 / .14) 0%,
+    rgb(216 183 125 / .26) 12%,
+    rgb(242 202 133 / .66) 21%,
+    rgb(255 245 214 / .95) 25%,
+    rgb(242 202 133 / .66) 29%,
+    rgb(216 183 125 / .24) 39%,
+    rgb(216 183 125 / .14) 50%,
+    rgb(216 183 125 / .22) 62%,
+    rgb(235 198 132 / .56) 71%,
+    rgb(255 239 196 / .82) 75%,
+    rgb(235 198 132 / .56) 79%,
+    rgb(216 183 125 / .22) 88%,
+    rgb(216 183 125 / .14) 100%
+  );
+  background-size:200% 100%;
+  background-repeat:repeat-x;
+  mask-image:linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  box-shadow:0 0 10px rgb(216 183 125 / .12);
+  animation:gatewayGoldTrail 11s linear infinite;
+}
+@keyframes gatewayGoldTrail {
+  from { background-position:0% 0 }
+  to { background-position:-200% 0 }
+}
+@media (prefers-reduced-motion:reduce) {
+  .bottom::before {
+    animation:none;
+    background:linear-gradient(90deg, transparent, rgb(216 183 125 / .34) 50%, transparent);
+    mask-image:none;
+  }
+}
 .main form p { margin-top:1em; font-size:.9em }
 .main [role=alert] { color:#ffaf9a }
 .gateway button:hover, .home:hover { filter:brightness(1.12) }
@@ -75,17 +131,67 @@
   .gateway { grid-template-columns:55% 45% }
 }
 @media (max-width:730px) {
-  .gateway { display:flex; flex-direction:column; position:relative; min-height:100dvh }
-  .art { height:clamp(180px,30dvh,300px) }
-  .brand { top:max(14px,env(safe-area-inset-top)); left:max(6%,env(safe-area-inset-left)); font-size:27px }
-  .caption { left:max(6%,env(safe-area-inset-left)); right:max(6%,env(safe-area-inset-right)); bottom:6%; font-size:clamp(11px,2.8vw,14px); text-shadow:0 1px 5px black }
-  .caption p:nth-child(2) { font-size:clamp(22px,6vw,34px) }
-  .access { position:static; flex:1; padding:1.5em max(6%,env(safe-area-inset-right)) calc(1.75em + env(safe-area-inset-bottom)) max(6%,env(safe-area-inset-left)); border:0; border-top:1px solid #33332c }
-  .home { top:max(8px,env(safe-area-inset-top)); right:max(6%,env(safe-area-inset-right)); text-shadow:0 1px 4px black }
-  .main { max-width:430px; margin-inline:auto }
-  .field input { font-size:max(16px,.95em) }
-  .main form, .bottom, .primary { margin-top:1.15em }
-  .bottom { padding-top:.8em }
+  .gateway { display:flex; flex-direction:column; position:relative; min-height:100dvh; background:#060806 }
+  .art { height:clamp(192px,29dvh,268px); overflow:hidden }
+  .art::after {
+    content:"";
+    position:absolute;
+    inset:0;
+    pointer-events:none;
+    background:linear-gradient(
+      180deg,
+      rgb(6 8 6 / .56) 0%,
+      rgb(6 8 6 / .12) 34%,
+      rgb(6 8 6 / .58) 72%,
+      #060806 100%
+    );
+  }
+  .brand { z-index:2; top:max(14px,env(safe-area-inset-top)); left:max(1.25rem,env(safe-area-inset-left)); font-size:26px }
+  .caption {
+    z-index:1;
+    left:max(1.25rem,env(safe-area-inset-left));
+    right:max(1.25rem,env(safe-area-inset-right));
+    bottom:1.15rem;
+    font-size:clamp(11.5px,3vw,13.5px);
+    text-shadow:0 1px 8px rgb(0 0 0 / .85);
+  }
+  .caption p:first-child { gap:.85em; font-size:.76em; letter-spacing:.18em }
+  .caption p:nth-child(2) { font-size:clamp(24px,6.8vw,34px); margin:.28em 0 .22em }
+  .caption p:last-child { max-width:30ch; line-height:1.4 }
+  .access {
+    position:static;
+    flex:1;
+    align-content:start;
+    padding:clamp(1.25rem,4dvh,2.4rem) max(1.25rem,env(safe-area-inset-right)) calc(1.85rem + env(safe-area-inset-bottom)) max(1.25rem,env(safe-area-inset-left));
+    border:0;
+    background:#060806;
+  }
+  .home {
+    z-index:2;
+    top:max(7px,env(safe-area-inset-top));
+    right:max(1.1rem,env(safe-area-inset-right));
+    font-size:13.5px;
+    gap:.35em;
+    color:#ede1ce;
+    text-shadow:0 1px 6px rgb(0 0 0 / .85);
+  }
+  .main { max-width:25.5rem; margin-inline:auto }
+  .main h1 { font-size:clamp(2rem,9vw,2.6rem); line-height:1.06 }
+  .main > p { margin-top:.45rem; font-size:.92rem; color:#bdb3a6 }
+  .main form { margin-top:1.55rem }
+  .field { height:52px; border-radius:12px; border-color:#463a28; padding:0 .95rem; gap:.72rem }
+  .field + .field { margin-top:.72rem }
+  .field input { font-size:16px }
+  .field button { width:44px; height:44px; margin-right:-.45rem }
+  .forgot { font-size:.86rem; margin:.35rem .1rem 0 auto }
+  .primary { height:52px; margin-top:1.15rem; border-radius:12px; font-size:.95rem }
+  .bottom {
+    margin-top:1.55rem;
+    padding-top:1.15rem;
+    gap:.35em;
+    font-size:.88rem;
+  }
+  .bottom button { min-height:44px }
 }
 @media (max-height:500px) and (max-width:900px) {
   .art { height:72px }

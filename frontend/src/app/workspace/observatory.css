@@ -329,21 +329,58 @@ body:has(.observatory) > main { min-height: 100svh; }
 @media (max-width: 760px) {
   .observatory, .observatory[data-rail-collapsed="true"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .observatory-rail {
-    position: static;
+    position: relative;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: .25rem .5rem;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
     min-height: 0;
-    padding: env(safe-area-inset-top) .75rem 0;
+    padding: env(safe-area-inset-top) 0 0;
     border: 0;
     border-bottom: 1px solid var(--line);
   }
-  .rail-heading { padding-left: 0; }
+  .rail-heading {
+    min-height: 52px;
+    padding: 0 3.75rem 0 1rem;
+    justify-content: flex-start;
+  }
   .rail-toggle { display: none; }
-  .rail-links { display: flex; gap: .25rem; flex-wrap: wrap; align-items: center; }
-  .rail-links a { min-height: 44px; padding-inline: .55rem; }
+  .rail-links {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: .25rem;
+    padding: .38rem .75rem .5rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  }
+  .rail-links::-webkit-scrollbar { display: none; }
+  .rail-links a {
+    flex: 1 0 auto;
+    justify-content: center;
+    min-height: 44px;
+    padding: .45rem .6rem;
+    font-size: .8rem;
+    border-radius: 7px;
+    gap: .38rem;
+  }
+  .rail-links a[aria-current] {
+    border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  }
+  .rail-links > .icon-button,
+  .rail-links > .session-skeleton-action {
+    position: absolute;
+    top: calc(env(safe-area-inset-top) + 4px);
+    right: .75rem;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 7px;
+    border-color: var(--line);
+    background: var(--surface);
+  }
   .observatory[data-rail-collapsed="true"] :is(.rail-wordmark, .rail-links span) { display: initial; }
   .atlas-body, .atlas-body[data-inspector="true"], .atlas-panel:modal .atlas-body { grid-template-columns: minmax(0, 1fr); min-height: 0; height: auto; }
   .atlas-stage { height: clamp(17rem, 48svh, 34rem); }
@@ -351,7 +388,10 @@ body:has(.observatory) > main { min-height: 100svh; }
   .atlas-panel:modal .atlas-stage { height: 54dvh; }
 }
 @media (max-width: 525px) {
-  .observatory .work-page { width: calc(100% - 1.5rem); }
+  .observatory .work-page { width: calc(100% - 2rem); padding-top: 1.35rem; }
+  .observatory .page-heading { padding-bottom: .95rem; margin-bottom: 1.2rem; }
+  .observatory .page-heading h1 { font-size: 1.75rem; }
+  .observatory .page-heading p { font-size: .9rem; }
   .atlas-toolbar { grid-template-columns: minmax(0, 1fr); gap: .3rem; }
   .atlas-controls { flex-wrap: wrap; gap: .15rem; }
   .atlas-search { grid-column: auto; grid-row: auto; }
@@ -363,8 +403,50 @@ body:has(.observatory) > main { min-height: 100svh; }
   .atlas-context { padding-inline: .6rem; }
   .atlas-context-actions { gap: .3rem; }
   .atlas-context select, .atlas-filter { min-height: 44px; padding-inline: .36rem; }
-  .observatory-intake .upload-picker { grid-template-columns: auto minmax(0, 1fr); }
-  .observatory-intake .picker-action { grid-column: 2; }
+  .observatory-intake .upload-picker {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: .8rem;
+    padding: 1.85rem 1.25rem 1.45rem;
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--boundary) 85%, transparent);
+    border-radius: 10px;
+  }
+  .observatory-intake .atlas-file-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: 10px;
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+    background: color-mix(in srgb, var(--selected) 70%, var(--surface-raised));
+  }
+  .observatory-intake .atlas-file-choice { gap: .2rem; }
+  .observatory-intake .picker-label { font-size: 1.05rem; }
+  .observatory-intake .intake-drop-hint { font-size: .85rem; }
+  .observatory-intake .picker-action {
+    width: 100%;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: .35rem;
+    border-radius: 7px;
+    background: var(--surface-raised);
+  }
+  .observatory-intake .upload-footer {
+    border-top: 0;
+    padding-top: 1rem;
+  }
+  .observatory-intake .upload-footer .button {
+    width: 100%;
+    min-height: 48px;
+    border-radius: 8px;
+    font-size: .92rem;
+    font-weight: 600;
+  }
 }
 
 .atlas-dimensions { display: flex; align-items: center; gap: .15rem; }
